@@ -261,7 +261,7 @@ function getDefaultState() {
       { id: 's2', nis: '2026002', name: 'Muhammad Rizqi Pratama', kamar: 'Al-Falah 01', kelasMadin: '2 Ulya', kelasFormal: 'XI MA', wali: 'Bpk. Hendra (08123456002)' },
       { id: 's3', nis: '2026003', name: 'Fajar Hidayatullah', kamar: 'Al-Falah 02', kelasMadin: '1 Ulya', kelasFormal: 'X MA', wali: 'Bpk. Ridwan (08123456003)' },
       { id: 's4', nis: '2026004', name: 'Luqman Hakim', kamar: 'Al-Falah 02', kelasMadin: '3 Wustho', kelasFormal: 'IX MTs', wali: 'Bpk. Mahfud (08123456004)' },
-      { id: 's5', nis: '2026005', name: 'Nabil Maulana', kamar: 'An-Nur 01', kelasMadin: '2 Wustho', kelasFormal: 'VIII MTs', wali: 'Bpk. Syafi'i (08123456005)' },
+      { id: 's5', nis: '2026005', name: 'Nabil Maulana', kamar: 'An-Nur 01', kelasMadin: '2 Wustho', kelasFormal: 'VIII MTs', wali: 'Bpk. Syafi\'i (08123456005)' },
       { id: 's6', nis: '2026006', name: 'Siti Aisyah Rahma', kamar: 'Putri Khadijah 01', kelasMadin: '3 Ulya', kelasFormal: 'XII MA', wali: 'Ibu Aminah (08123456006)' },
       { id: 's7', nis: '2026007', name: 'Fatimatuz Zahro', kamar: 'Putri Khadijah 01', kelasMadin: '2 Ulya', kelasFormal: 'XI MA', wali: 'Bpk. Hasan (08123456007)' },
       { id: 's8', nis: '2026008', name: 'Aulia Putri Salsabila', kamar: 'Putri Aisyah 02', kelasMadin: '1 Wustho', kelasFormal: 'VII MTs', wali: 'Ibu Halimah (08123456008)' }
@@ -271,8 +271,8 @@ function getDefaultState() {
       { id: 'g2', name: 'Ust. M. Sholeh', bidang: 'Nahwu / Alfiyah', hp: '081211112222' },
       { id: 'g3', name: 'Ust. Abdurrahman', bidang: 'Tauhid & Akhlaq', hp: '081211112223' },
       { id: 'g4', name: 'Ust. Zainal Abidin', bidang: 'Tafsir Jalalain', hp: '081211112224' },
-      { id: 'g5', name: 'Ust. Khoirul Anam', bidang: 'Shorof & I'lal', hp: '081211112225' },
-      { id: 'g6', name: 'Ust. Badrul Munir', bidang: 'Tahfidz Al-Qur'an', hp: '081211112226' }
+      { id: 'g5', name: 'Ust. Khoirul Anam', bidang: 'Shorof & I\'lal', hp: '081211112225' },
+      { id: 'g6', name: 'Ust. Badrul Munir', bidang: 'Tahfidz Al-Qur\'an', hp: '081211112226' }
     ],
     rondaSchedule: {
       'Senin': ['g1', 'g3'],
@@ -288,7 +288,7 @@ function getDefaultState() {
       'Jamaah Sholat Subuh',
       'Madrasah Diniyah (Madin)',
       'Musyawarah Malam',
-      'Kerja Bakti / Ro'an'
+      'Kerja Bakti / Ro\'an'
     ],
     kop: {
       logo: '',
@@ -2726,7 +2726,7 @@ function renderCloudPage(container) {
             <input id="wa-auto-link" readonly value="${escapeHtml(autoLoginLink)}" class="w-full px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-mono text-slate-700" />
             <div class="flex flex-wrap gap-2">
               <button onclick="copyTextValue('wa-auto-link', 'Link Login Otomatis disalin!')" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">📋 Salin Link</button>
-              <a target="_blank" href="https://wa.me/?text=${encodeURIComponent('Assalamu'alaikum pengurus PPHM. Silakan buka link berikut untuk login & mengisi Absensi / Laporan Harian Pondok:\n\n' + autoLoginLink)}" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">💬 Bagikan ke WhatsApp</a>
+              <a target="_blank" href="https://wa.me/?text=${encodeURIComponent('Assalamu\'alaikum pengurus PPHM. Silakan buka link berikut untuk login & mengisi Absensi / Laporan Harian Pondok:\n\n' + autoLoginLink)}" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">💬 Bagikan ke WhatsApp</a>
             </div>
             ${baseWebUrl.startsWith('file://') ? `<p class="text-[11px] text-amber-700 bg-amber-50 p-2.5 rounded-lg border border-amber-200"><b>Catatan:</b> Saat ini Anda membuka file langsung dari laptop (<code>file://</code>). Upload dulu folder <b>absensi-pphm</b> ke Netlify Drop agar link di atas menjadi alamat internet (<code>https://...netlify.app</code>) yang bisa dibuka dari HP pengurus.</p>` : ''}
           ` : `<div class="text-xs text-slate-400 italic">Sambungkan URL Google Apps Script terlebih dahulu untuk membuat Link Login Otomatis.</div>`}
