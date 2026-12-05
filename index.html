@@ -1,6 +1,12 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
+  <link rel="icon" type="image/jpeg" href="Logopondok.jpg">
+<link rel="apple-touch-icon" href="Logopondok.jpg">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Portal & Sistem Pondok Pesantren Hidayatul Mubtadiin">
+<meta property="og:description" content="Portal Resmi Informasi, Jadwal Kegiatan, & Sistem Administrasi PPHM.">
+<meta property="og:image" content="https://kelas-dotcom.github.io/absenpphmtercinta/Logopondok.jpg">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>PPHM v5.0 — Portal & Sistem Manajemen Pondok Pesantren Hidayatul Mubtadiin</title>
@@ -3325,6 +3331,27 @@ renderPortal();
         '<div class="alamat">' + (k.alamat || '') + (k.kontak ? ' | ' + k.kontak : '') + '</div>' +
       '</div>';
   });
+})();
+</script>
+<script>
+(function() {
+  function pasangLogoPondok() {
+    const semuaElemen = document.querySelectorAll('div, span, a');
+    for (const el of semuaElemen) {
+      if (el.dataset.logoTerpasang) continue;
+      const teks = (el.innerText || '').trim().replace(/\s+/g, ' ');
+      if ((teks === 'PPHM' || teks === 'PPHM 1995') && el.children.length <= 2 && el.offsetWidth > 25 && el.offsetWidth < 120) {
+        el.dataset.logoTerpasang = '1';
+        el.style.background = '#ffffff';
+        el.style.padding = '3px';
+        el.style.overflow = 'hidden';
+        el.innerHTML = '<img src="Logopondok.jpg" alt="Logo PPHM" style="width:100%;height:100%;object-fit:contain;display:block;border-radius:6px;">';
+      }
+    }
+  }
+  pasangLogoPondok();
+  document.addEventListener('DOMContentLoaded', pasangLogoPondok);
+  setInterval(pasangLogoPondok, 1000);
 })();
 </script>
 </body>
