@@ -2828,5 +2828,504 @@ renderPortal();
   setInterval(autoPull, 12000);
 })();
 </script>
+<!-- MODUL KOP PESANTREN, TTD+STEMPEL & SURAT LAPORAN KEUANGAN PPHM -->
+<style>
+  #pphm-kop-btn {
+    position: fixed; bottom: 14px; left: 14px; z-index: 9998;
+    background: #1e3a8a; color: #fff; border: none; padding: 7px 14px;
+    border-radius: 20px; font-size: 12px; font-weight: 600; cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0,0,0,.25); font-family: sans-serif;
+  }
+  #pphm-kop-btn:hover { background: #1d4ed8; }
+  #pphm-kop-modal {
+    display: none; position: fixed; inset: 0; z-index: 10000;
+    background: rgba(15,23,42,.65); overflow-y: auto; padding: 16px;
+    font-family: sans-serif;
+  }
+  .pphm-box {
+    max-width: 820px; margin: 12px auto; background: #fff; border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.3); overflow: hidden; color: #1e293b;
+  }
+  .pphm-head {
+    background: #1e3a8a; color: #fff; padding: 14px 18px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .pphm-tabs { display: flex; background: #f1f5f9; border-bottom: 1px solid #cbd5e1; }
+  .pphm-tab {
+    flex: 1; padding: 11px; border: none; background: none; font-weight: 600;
+    cursor: pointer; color: #475569; font-size: 13px;
+  }
+  .pphm-tab.active { background: #fff; color: #1e3a8a; border-bottom: 3px solid #1e3a8a; }
+  .pphm-body { padding: 18px; font-size: 13px; }
+  .pphm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  .pphm-field { margin-bottom: 10px; }
+  .pphm-field label { display: block; font-weight: 600; margin-bottom: 4px; color: #334155; font-size: 12px; }
+  .pphm-field input, .pphm-field textarea {
+    width: 100%; box-sizing: border-box; padding: 8px 10px;
+    border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;
+  }
+  .pphm-card {
+    border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px;
+    background: #f8fafc; margin-bottom: 14px;
+  }
+  .pphm-card h4 { margin: 0 0 10px 0; color: #0f172a; font-size: 14px; }
+  .pphm-ttd-preview {
+    position: relative; width: 190px; height: 95px; border: 1px dashed #94a3b8;
+    background: #fff; border-radius: 6px; margin-top: 6px; overflow: hidden;
+  }
+  .pphm-ttd-preview img.ttd-layer {
+    position: absolute; left: 25px; top: 8px; max-width: 140px; max-height: 78px; z-index: 1;
+  }
+  .pphm-ttd-preview img.stempel-layer {
+    position: absolute; left: 8px; top: 6px; max-width: 88px; max-height: 82px; z-index: 2; opacity: 0.88;
+  }
+  .pphm-save-btn {
+    background: #15803d; color: #fff; border: none; padding: 10px 18px;
+    border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 13px;
+  }
+  .pphm-print-btn {
+    background: #1e3a8a; color: #fff; border: none; padding: 10px 18px;
+    border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 13px;
+  }
+  #pphm-surat-kertas {
+    background: #fff; border: 1px solid #cbd5e1; padding: 28px 34px;
+    margin-top: 14px; color: #000; font-family: "Times New Roman", Times, serif;
+    line-height: 1.45;
+  }
+  .kop-header-wrap {
+    display: flex; align-items: center; gap: 14px;
+    border-bottom: 3px double #000; padding-bottom: 10px; margin-bottom: 14px;
+  }
+  .kop-header-wrap img { width: 74px; height: 74px; object-fit: contain; }
+  .kop-header-text { flex: 1; text-align: center; }
+  .kop-header-text .yayasan { font-size: 13px; font-weight: bold; letter-spacing: 0.5px; }
+  .kop-header-text .ponpes { font-size: 18px; font-weight: bold; margin: 2px 0; }
+  .kop-header-text .alamat { font-size: 11px; }
+  .tbl-keu { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 12.5px; }
+  .tbl-keu th, .tbl-keu td { border: 1px solid #000; padding: 6px 8px; }
+  .tbl-keu th { background: #f1f5f9; }
+  .ttd-area-box {
+    width: 240px; margin-left: auto; margin-top: 18px; text-align: center; font-size: 13px;
+  }
+  .ttd-stack { position: relative; height: 86px; width: 200px; margin: 4px auto; }
+  .ttd-stack img.ttd-img { position: absolute; left: 30px; top: 4px; max-height: 76px; max-width: 145px; z-index: 1; }
+  .ttd-stack img.stp-img { position: absolute; left: 8px; top: 2px; max-height: 80px; max-width: 86px; z-index: 2; opacity: 0.88; }
+  @media print {
+    body.printing-surat-keu * { visibility: hidden !important; }
+    body.printing-surat-keu #pphm-surat-kertas,
+    body.printing-surat-keu #pphm-surat-kertas * { visibility: visible !important; }
+    body.printing-surat-keu #pphm-surat-kertas {
+      position: fixed; left: 0; top: 0; width: 100%; border: none; padding: 10px 20px; margin: 0;
+    }
+    #pphm-kop-btn, #pphm-sync-badge { display: none !important; }
+    #pphm-auto-kop-print { display: flex !important; }
+  }
+</style>
+
+<button id="pphm-kop-btn" type="button">🏛️ Kop, TTD & Lap. Keuangan</button>
+
+<div id="pphm-kop-modal">
+  <div class="pphm-box">
+    <div class="pphm-head">
+      <strong>🏛️ Pengaturan Kop Pesantren, TTD Stempel & Laporan Keuangan</strong>
+      <button type="button" id="pphm-kop-close" style="background:none;border:none;color:#fff;font-size:20px;cursor:pointer;">✕</button>
+    </div>
+    <div class="pphm-tabs">
+      <button type="button" class="pphm-tab active" data-ptab="tab-kop">1. Edit Kop, TTD & Stempel</button>
+      <button type="button" class="pphm-tab" data-ptab="tab-keu">2. Surat Laporan Keuangan (TTD Bendahara)</button>
+    </div>
+
+    <div class="pphm-body" id="tab-kop">
+      <div class="pphm-card">
+        <h4>Kop Surat Resmi Pesantren</h4>
+        <div class="pphm-grid">
+          <div class="pphm-field">
+            <label>Nama Yayasan / Lembaga</label>
+            <input type="text" id="inp-kop-yayasan" placeholder="Contoh: YAYASAN PENDIDIKAN ISLAM">
+          </div>
+          <div class="pphm-field">
+            <label>Nama Pondok Pesantren</label>
+            <input type="text" id="inp-kop-ponpes" placeholder="Contoh: PONDOK PESANTREN HIDAYATUL MUBTADI'IN">
+          </div>
+        </div>
+        <div class="pphm-grid">
+          <div class="pphm-field">
+            <label>Alamat Lengkap Pesantren</label>
+            <input type="text" id="inp-kop-alamat" placeholder="Jl. Raya Pesantren No. 1, Jember">
+          </div>
+          <div class="pphm-field">
+            <label>Kontak / Website / Email</label>
+            <input type="text" id="inp-kop-kontak" placeholder="Telp/WA: 0812-xxxx-xxxx | Email: info@pphm.id">
+          </div>
+        </div>
+        <div class="pphm-field">
+          <label>Unggah Logo Pesantren (PNG/JPG - otomatis dikompres)</label>
+          <input type="file" id="inp-kop-logo" accept="image/*">
+          <div id="prev-kop-logo" style="margin-top:6px;"></div>
+        </div>
+      </div>
+
+      <div class="pphm-grid">
+        <div class="pphm-card">
+          <h4>TTD & Stempel Pengasuh / Kiyai</h4>
+          <div class="pphm-field">
+            <label>Jabatan Penanda Tangan</label>
+            <input type="text" id="inp-kiyai-jab" placeholder="Pengasuh Pondok Pesantren">
+          </div>
+          <div class="pphm-field">
+            <label>Nama Terang Kiyai</label>
+            <input type="text" id="inp-kiyai-nama" placeholder="Kiyai Zainal Arifin Efendi">
+          </div>
+          <div class="pphm-field">
+            <label>Upload TTD Kiyai (Foto di kertas putih otomatis transparan)</label>
+            <input type="file" id="inp-kiyai-ttd" accept="image/*">
+          </div>
+          <div class="pphm-field">
+            <label>Upload Stempel Pesantren</label>
+            <input type="file" id="inp-kiyai-stp" accept="image/*">
+          </div>
+          <div class="pphm-ttd-preview" id="prev-kiyai-box"></div>
+        </div>
+
+        <div class="pphm-card">
+          <h4>TTD & Stempel Keuangan / Bendahara</h4>
+          <div class="pphm-field">
+            <label>Jabatan Bagian Keuangan</label>
+            <input type="text" id="inp-bend-jab" placeholder="Bendahara Pondok Pesantren">
+          </div>
+          <div class="pphm-field">
+            <label>Nama Terang Bendahara</label>
+            <input type="text" id="inp-bend-nama" placeholder="Nama Bendahara">
+          </div>
+          <div class="pphm-field">
+            <label>Upload TTD Bendahara</label>
+            <input type="file" id="inp-bend-ttd" accept="image/*">
+          </div>
+          <div class="pphm-field">
+            <label>Upload Stempel Keuangan / Pondok</label>
+            <input type="file" id="inp-bend-stp" accept="image/*">
+          </div>
+          <div class="pphm-ttd-preview" id="prev-bend-box"></div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <span id="pphm-size-info" style="font-size:12px;color:#475569;"></span>
+        <button type="button" class="pphm-save-btn" id="btn-save-kop-all">💾 Simpan Kop & TTD (Sinkron Otomatis)</button>
+      </div>
+    </div>
+
+    <div class="pphm-body" id="tab-keu" style="display:none;">
+      <div class="pphm-grid">
+        <div class="pphm-field">
+          <label>Nomor Surat</label>
+          <input type="text" id="inp-surat-no" value="012/KEU-PPHM/XII/2026">
+        </div>
+        <div class="pphm-field">
+          <label>Kota & Tanggal Surat</label>
+          <input type="text" id="inp-surat-tgl">
+        </div>
+      </div>
+      <div class="pphm-grid">
+        <div class="pphm-field">
+          <label>Perihal Surat</label>
+          <input type="text" id="inp-surat-hal" value="Laporan Rekapitulasi Keuangan Pondok Pesantren">
+        </div>
+        <div class="pphm-field">
+          <label>Periode Laporan</label>
+          <input type="text" id="inp-surat-per" value="Bulan Berjalan">
+        </div>
+      </div>
+      <div class="pphm-field">
+        <label>Catatan / Rincian Tambahan (Opsional)</label>
+        <textarea id="inp-surat-catatan" rows="2" placeholder="Contoh: Dana kas tunai dan rekening operasional pondok telah diperiksa sesuai bukti transaksi."></textarea>
+      </div>
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <button type="button" class="pphm-print-btn" id="btn-print-surat-keu">🖨️ Cetak / Simpan PDF Surat Keuangan</button>
+      </div>
+
+      <div id="pphm-surat-kertas"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  function getStateObj() {
+    if (typeof db !== 'undefined' && db && typeof db === 'object') return db;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      const v = localStorage.getItem(k) || '';
+      if (v.includes('bendaharaName') || v.includes('gsUrl')) {
+        try { return JSON.parse(v); } catch(e) {}
+      }
+    }
+    return { config: {} };
+  }
+
+  function persistStateObj(stateObj) {
+    if (typeof db !== 'undefined' && db && typeof db === 'object') {
+      Object.assign(db, stateObj);
+      if (typeof saveState === 'function') { saveState(); return; }
+    }
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      const v = localStorage.getItem(k) || '';
+      if (v.includes('bendaharaName') || v.includes('gsUrl')) {
+        localStorage.setItem(k, JSON.stringify(stateObj));
+        return;
+      }
+    }
+  }
+
+  function getKopData() {
+    const st = getStateObj();
+    if (!st.config) st.config = {};
+    if (!st.config.kopData) {
+      st.config.kopData = {
+        yayasan: 'YAYASAN PENDIDIKAN ISLAM',
+        ponpes: 'PONDOK PESANTREN HIDAYATUL MUBTADI\'IN',
+        alamat: 'Kaliglagah, Sumberbaru, Kab. Jember, Jawa Timur',
+        kontak: 'Telp/WA: 0812-0000-0000',
+        logo: '',
+        kiyaiJab: 'Pengasuh Pondok Pesantren',
+        kiyaiNama: st.config.kiyaiName || 'Kiyai Zainal Arifin Efendi',
+        kiyaiTtd: '',
+        kiyaiStp: '',
+        bendJab: 'Bendahara Pondok Pesantren',
+        bendNama: st.config.bendaharaName || 'Bendahara Pondok',
+        bendTtd: '',
+        bendStp: ''
+      };
+    }
+    return st.config.kopData;
+  }
+
+  function compressImage(file, maxW, clearWhite, callback) {
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const img = new Image();
+      img.onload = function() {
+        const scale = Math.min(1, maxW / img.width);
+        const w = Math.round(img.width * scale);
+        const h = Math.round(img.height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        if (clearWhite) {
+          const data = ctx.getImageData(0, 0, w, h);
+          const px = data.data;
+          for (let i = 0; i < px.length; i += 4) {
+            if (px[i] > 210 && px[i+1] > 210 && px[i+2] > 210) px[i+3] = 0;
+          }
+          ctx.putImageData(data, 0, 0);
+        }
+        callback(canvas.toDataURL('image/png'));
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  let draftKop = {};
+
+  function refreshPreviews() {
+    const logoBox = document.getElementById('prev-kop-logo');
+    logoBox.innerHTML = draftKop.logo ? '<img src="' + draftKop.logo + '" style="height:56px;border:1px solid #cbd5e1;padding:3px;border-radius:4px;">' : '<small style="color:#64748b;">Belum ada logo diunggah</small>';
+
+    const kiyaiBox = document.getElementById('prev-kiyai-box');
+    kiyaiBox.innerHTML = (draftKop.kiyaiTtd ? '<img class="ttd-layer" src="' + draftKop.kiyaiTtd + '">' : '') +
+                         (draftKop.kiyaiStp ? '<img class="stempel-layer" src="' + draftKop.kiyaiStp + '">' : '');
+
+    const bendBox = document.getElementById('prev-bend-box');
+    bendBox.innerHTML = (draftKop.bendTtd ? '<img class="ttd-layer" src="' + draftKop.bendTtd + '">' : '') +
+                        (draftKop.bendStp ? '<img class="stempel-layer" src="' + draftKop.bendStp + '">' : '');
+
+    const totalChars = JSON.stringify(getStateObj()).length;
+    const pct = Math.min(100, Math.round((totalChars / 48000) * 100));
+    document.getElementById('pphm-size-info').textContent = 'Kapasitas data Google Sheets terpakai: ' + pct + '% (aman di bawah 100%)';
+  }
+
+  function renderSuratKeuangan() {
+    const k = Object.assign({}, getKopData(), draftKop);
+    const st = getStateObj();
+    let masuk = 0, keluar = 0;
+    const rows = [];
+
+    const candidates = [st.keuangan, st.kas, st.transaksi, st.pembayaran, st.spp];
+    candidates.forEach(list => {
+      if (Array.isArray(list)) {
+        list.forEach(item => {
+          const nom = Number(item.nominal || item.jumlah || item.amount || item.total || 0);
+          const jenis = String(item.jenis || item.tipe || item.type || '').toLowerCase();
+          const ket = item.keterangan || item.uraian || item.nama || item.kategori || 'Transaksi Pondok';
+          const tgl = item.tanggal || item.date || '-';
+          if (nom > 0) {
+            if (jenis.includes('keluar') || jenis.includes('pengeluaran') || jenis.includes('out')) {
+              keluar += nom;
+              rows.push({ tgl, ket, m: 0, k: nom });
+            } else {
+              masuk += nom;
+              rows.push({ tgl, ket, m: nom, k: 0 });
+            }
+          }
+        });
+      }
+    });
+
+    const fmt = n => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+    const noSurat = document.getElementById('inp-surat-no').value;
+    const tglSurat = document.getElementById('inp-surat-tgl').value;
+    const halSurat = document.getElementById('inp-surat-hal').value;
+    const perSurat = document.getElementById('inp-surat-per').value;
+    const catatan = document.getElementById('inp-surat-catatan').value;
+
+    let rincianHtml = '';
+    if (rows.length > 0) {
+      rincianHtml = '<table class="tbl-keu"><thead><tr><th>No</th><th>Tanggal</th><th>Uraian Transaksi</th><th>Pemasukan</th><th>Pengeluaran</th></tr></thead><tbody>' +
+        rows.slice(-15).map((r, idx) => '<tr><td style="text-align:center;">' + (idx+1) + '</td><td>' + r.tgl + '</td><td>' + r.ket + '</td><td style="text-align:right;">' + (r.m ? fmt(r.m) : '-') + '</td><td style="text-align:right;">' + (r.k ? fmt(r.k) : '-') + '</td></tr>').join('') +
+        '</tbody></table>';
+    }
+
+    document.getElementById('pphm-surat-kertas').innerHTML =
+      '<div class="kop-header-wrap">' +
+        (k.logo ? '<img src="' + k.logo + '">' : '') +
+        '<div class="kop-header-text">' +
+          '<div class="yayasan">' + (k.yayasan || '') + '</div>' +
+          '<div class="ponpes">' + (k.ponpes || '') + '</div>' +
+          '<div class="alamat">' + (k.alamat || '') + (k.kontak ? ' | ' + k.kontak : '') + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div style="text-align:right;margin-bottom:10px;">' + tglSurat + '</div>' +
+      '<table style="font-size:13px;margin-bottom:12px;">' +
+        '<tr><td style="width:90px;">Nomor</td><td>: ' + noSurat + '</td></tr>' +
+        '<tr><td>Periode</td><td>: ' + perSurat + '</td></tr>' +
+        '<tr><td>Perihal</td><td>: <strong>' + halSurat + '</strong></td></tr>' +
+      '</table>' +
+      '<p><em>Assalamu\'alaikum Warahmatullahi Wabarakatuh,</em></p>' +
+      '<p>Dengan hormat, bersama surat ini Bagian Keuangan menyampaikan laporan posisi kas dan rekapitulasi keuangan <strong>' + (k.ponpes || 'Pondok Pesantren') + '</strong> pada periode <strong>' + perSurat + '</strong> sebagai berikut:</p>' +
+      '<table class="tbl-keu">' +
+        '<tr><th>Total Pemasukan</th><th>Total Pengeluaran</th><th>Saldo Akhir Kas</th></tr>' +
+        '<tr><td style="text-align:center;font-weight:bold;">' + fmt(masuk) + '</td>' +
+            '<td style="text-align:center;font-weight:bold;">' + fmt(keluar) + '</td>' +
+            '<td style="text-align:center;font-weight:bold;">' + fmt(masuk - keluar) + '</td></tr>' +
+      '</table>' +
+      rincianHtml +
+      (catatan ? '<p><strong>Catatan:</strong> ' + catatan + '</p>' : '') +
+      '<p>Demikian laporan keuangan ini dibuat dengan sebenar-benarnya untuk dapat dipergunakan sebagaimana mestinya. <em>Wassalamu\'alaikum Warahmatullahi Wabarakatuh.</em></p>' +
+      '<div class="ttd-area-box">' +
+        '<div>Mengetahui,</div>' +
+        '<div><strong>' + (k.bendJab || 'Bendahara Pondok Pesantren') + '</strong></div>' +
+        '<div class="ttd-stack">' +
+          (k.bendTtd ? '<img class="ttd-img" src="' + k.bendTtd + '">' : '') +
+          (k.bendStp ? '<img class="stp-img" src="' + k.bendStp + '">' : '') +
+        '</div>' +
+        '<div><strong><u>' + (k.bendNama || 'Bendahara') + '</u></strong></div>' +
+      '</div>';
+  }
+
+  document.getElementById('pphm-kop-btn').addEventListener('click', function() {
+    draftKop = Object.assign({}, getKopData());
+    document.getElementById('inp-kop-yayasan').value = draftKop.yayasan || '';
+    document.getElementById('inp-kop-ponpes').value = draftKop.ponpes || '';
+    document.getElementById('inp-kop-alamat').value = draftKop.alamat || '';
+    document.getElementById('inp-kop-kontak').value = draftKop.kontak || '';
+    document.getElementById('inp-kiyai-jab').value = draftKop.kiyaiJab || '';
+    document.getElementById('inp-kiyai-nama').value = draftKop.kiyaiNama || '';
+    document.getElementById('inp-bend-jab').value = draftKop.bendJab || '';
+    document.getElementById('inp-bend-nama').value = draftKop.bendNama || '';
+    const now = new Date();
+    document.getElementById('inp-surat-tgl').value = 'Jember, ' + now.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+    refreshPreviews();
+    renderSuratKeuangan();
+    document.getElementById('pphm-kop-modal').style.display = 'block';
+  });
+
+  document.getElementById('pphm-kop-close').addEventListener('click', function() {
+    document.getElementById('pphm-kop-modal').style.display = 'none';
+  });
+
+  document.querySelectorAll('.pphm-tab').forEach(btn => {
+    btn.addEventListener('click', function() {
+      document.querySelectorAll('.pphm-tab').forEach(b => b.classList.remove('active'));
+      this.classList.add('active');
+      const target = this.getAttribute('data-ptab');
+      document.getElementById('tab-kop').style.display = target === 'tab-kop' ? 'block' : 'none';
+      document.getElementById('tab-keu').style.display = target === 'tab-keu' ? 'block' : 'none';
+      if (target === 'tab-keu') renderSuratKeuangan();
+    });
+  });
+
+  document.getElementById('inp-kop-logo').addEventListener('change', function(e) {
+    if (e.target.files[0]) compressImage(e.target.files[0], 160, false, url => { draftKop.logo = url; refreshPreviews(); });
+  });
+  document.getElementById('inp-kiyai-ttd').addEventListener('change', function(e) {
+    if (e.target.files[0]) compressImage(e.target.files[0], 210, true, url => { draftKop.kiyaiTtd = url; refreshPreviews(); });
+  });
+  document.getElementById('inp-kiyai-stp').addEventListener('change', function(e) {
+    if (e.target.files[0]) compressImage(e.target.files[0], 170, true, url => { draftKop.kiyaiStp = url; refreshPreviews(); });
+  });
+  document.getElementById('inp-bend-ttd').addEventListener('change', function(e) {
+    if (e.target.files[0]) compressImage(e.target.files[0], 210, true, url => { draftKop.bendTtd = url; refreshPreviews(); });
+  });
+  document.getElementById('inp-bend-stp').addEventListener('change', function(e) {
+    if (e.target.files[0]) compressImage(e.target.files[0], 170, true, url => { draftKop.bendStp = url; refreshPreviews(); });
+  });
+
+  ['inp-surat-no', 'inp-surat-tgl', 'inp-surat-hal', 'inp-surat-per', 'inp-surat-catatan'].forEach(id => {
+    document.getElementById(id).addEventListener('input', renderSuratKeuangan);
+  });
+
+  document.getElementById('btn-save-kop-all').addEventListener('click', function() {
+    draftKop.yayasan = document.getElementById('inp-kop-yayasan').value;
+    draftKop.ponpes = document.getElementById('inp-kop-ponpes').value;
+    draftKop.alamat = document.getElementById('inp-kop-alamat').value;
+    draftKop.kontak = document.getElementById('inp-kop-kontak').value;
+    draftKop.kiyaiJab = document.getElementById('inp-kiyai-jab').value;
+    draftKop.kiyaiNama = document.getElementById('inp-kiyai-nama').value;
+    draftKop.bendJab = document.getElementById('inp-bend-jab').value;
+    draftKop.bendNama = document.getElementById('inp-bend-nama').value;
+
+    const st = getStateObj();
+    if (!st.config) st.config = {};
+    st.config.kopData = draftKop;
+    if (draftKop.kiyaiNama) st.config.kiyaiName = draftKop.kiyaiNama;
+    if (draftKop.bendNama) st.config.bendaharaName = draftKop.bendNama;
+    persistStateObj(st);
+    refreshPreviews();
+    alert('Pengaturan Kop Pesantren, TTD & Stempel berhasil disimpan dan otomatis tersinkron ke semua perangkat!');
+  });
+
+  document.getElementById('btn-print-surat-keu').addEventListener('click', function() {
+    renderSuratKeuangan();
+    document.body.classList.add('printing-surat-keu');
+    window.print();
+    setTimeout(() => document.body.classList.remove('printing-surat-keu'), 500);
+  });
+
+  // Sisipkan Kop & TTD Kiyai otomatis saat mencetak dokumen/raport dari menu utama
+  window.addEventListener('beforeprint', function() {
+    if (document.body.classList.contains('printing-surat-keu')) return;
+    const k = getKopData();
+    let autoKop = document.getElementById('pphm-auto-kop-print');
+    if (!autoKop) {
+      autoKop = document.createElement('div');
+      autoKop.id = 'pphm-auto-kop-print';
+      autoKop.className = 'kop-header-wrap';
+      autoKop.style.display = 'none';
+      document.body.insertBefore(autoKop, document.body.firstChild);
+    }
+    autoKop.innerHTML =
+      (k.logo ? '<img src="' + k.logo + '">' : '') +
+      '<div class="kop-header-text">' +
+        '<div class="yayasan">' + (k.yayasan || '') + '</div>' +
+        '<div class="ponpes">' + (k.ponpes || '') + '</div>' +
+        '<div class="alamat">' + (k.alamat || '') + (k.kontak ? ' | ' + k.kontak : '') + '</div>' +
+      '</div>';
+  });
+})();
+</script>
 </body>
 </html>
