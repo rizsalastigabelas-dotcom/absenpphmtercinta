@@ -3389,6 +3389,239 @@ renderPortal();
 </script>
 <script>
 (function() {
+  var EXTRA_KEY = 'pphm_santri_extra_v1';
+
+  function loadExtraMap() {
+    try {
+      return JSON.parse(localStorage.getItem(EXTRA_KEY) || '{}') || {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveExtraForNis(nis, kelas, desa) {
+    if (!nis) return;
+    var map = loadExtraMap();
+    var prev = map[nis] || {};
+    map[nis] = {
+      kelas: kelas !== undefined ? kelas : (prev.kelas || ''),
+      desa: desa !== undefined ? desa : (prev.desa || '')
+    };
+    try {
+      localStorage.setItem(EXTRA_KEY, JSON.stringify(map));
+    } catch (e) {}
+  }
+
+  function enrichObj(data, map) {
+    if (!data || typeof data !== 'object') return false;
+    var changed = false;
+    if (Array.isArray(data)) {
+      for (var i = 0; i < data.length; i++) {
+        var item = data[i];
+        if (item && typeof item === 'object' && item.nis !== undefined) {
+          var nis = String(item.nis).trim();
+          if (item.kelas || item.desa) {
+            saveExtraForNis(nis, item.kelas, item.desa);
+          }
+          var ex = map[nis];
+          if (ex) {
+            if (ex.kelas && item.kelas !== ex.kelas) { item.kelas = ex.kelas; changed = true; }
+            if (ex.desa && item.desa !== ex.desa) { item.desa = ex.desa; changed = true; }
+          }
+        } else if (enrichObj(item, map)) {
+          changed = true;
+        }
+      }
+    } else {
+      for (var k in data) {
+        if (Object.prototype.hasOwnProperty.call(data, k) && enrichObj(data[k], map)) {
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  // Sinkronkan Kelas & Asal Desa ke penyimpanan lokal & Google Cloud
+  if (!window.__pphmStorageHooked) {
+    window.__pphmStorageHooked = true;
+    var origSetItem = Storage.prototype.setItem;
+    var inStorageHook = false;
+    Storage.prototype.setItem = function(key, val) {
+      if (!inStorageHook && key !== EXTRA_KEY && typeof val === 'string' && val.indexOf('"nis"') !== -1 && (val[0] === '{' || val[0] === '[')) {
+        try {
+          inStorageHook = true;
+          var parsed = JSON.parse(val);
+          if (enrichObj(parsed, loadExtraMap())) {
+            val = JSON.stringify(parsed);
+          }
+        } catch (e) {} finally {
+          inStorageHook = false;
+        }
+      }
+      return origSetItem.call(this, key, val);
+    };
+
+    if (window.fetch) {
+      var origFetch = window.fetch;
+      window.fetch = function(input, init) {
+        try {
+          if (init && typeof init.body === 'string' && init.body.indexOf('"nis"') !== -1) {
+            var bodyObj = JSON.parse(init.body);
+            if (enrichObj(bodyObj, loadExtraMap())) {
+              init = Object.assign({}, init, { body: JSON.stringify(bodyObj) });
+            }
+          }
+        } catch (e) {}
+        return origFetch.call(this, input, init);
+      };
+    }
+  }
+
+  // 1. Tambah input & kolom Kelas + Asal Desa di Master Data Santri
+  function initMasterSantriFields() {
+    var kamarInput = document.querySelector('input[placeholder*="Kamar" i]');
+    if (!kamarInput) return;
+
+    var formBox = kamarInput.closest('div[class*="card"], form, section') || kamarInput.parentElement.parentElement;
+    if (!formBox) return;
+
+    var nisInput = formBox.querySelector('input[placeholder*="NIS" i]');
+    var unitSelect = formBox.querySelector('select');
+    var addBtn = null;
+    var btns = formBox.querySelectorAll('button');
+    for (var b = 0; b < btns.length; b++) {
+      if (/tambah/i.test(btns[b].textContent)) {
+        addBtn = btns[b];
+        break;
+      }
+    }
+
+    if (!document.getElementById('pphm-in-kelas')) {
+      var kelasInput = document.createElement('input');
+      kelasInput.id = 'pphm-in-kelas';
+      kelasInput.type = 'text';
+      kelasInput.placeholder = 'Kelas (cth: VII A / 1 Ula)';
+      kelasInput.className = kamarInput.className;
+      kelasInput.style.cssText = kamarInput.style.cssText;
+
+      var desaInput = document.createElement('input');
+      desaInput.id = 'pphm-in-desa';
+      desaInput.type = 'text';
+      desaInput.placeholder = 'Asal Desa (cth: Pondokdalem)';
+      desaInput.className = kamarInput.className;
+      desaInput.style.cssText = kamarInput.style.cssText;
+
+      var anchor = (unitSelect && unitSelect.parentElement === kamarInput.parentElement) ? unitSelect : kamarInput;
+      anchor.insertAdjacentElement('afterend', desaInput);
+      anchor.insertAdjacentElement('afterend', kelasInput);
+    }
+
+    if (addBtn && !addBtn.dataset.pphmAddHooked) {
+      addBtn.dataset.pphmAddHooked = '1';
+      addBtn.addEventListener('click', function() {
+        var nisVal = nisInput ? nisInput.value.trim() : '';
+        var kEl = document.getElementById('pphm-in-kelas');
+        var dEl = document.getElementById('pphm-in-desa');
+        var kVal = kEl ? kEl.value.trim() : '';
+        var dVal = dEl ? dEl.value.trim() : '';
+        if (nisVal) {
+          saveExtraForNis(nisVal, kVal, dVal);
+          setTimeout(function() {
+            if (!nisInput || nisInput.value.trim() === '') {
+              if (kEl) kEl.value = '';
+              if (dEl) dEl.value = '';
+            }
+          }, 100);
+        }
+      }, true);
+    }
+
+    // Tambah kolom KELAS & ASAL DESA di tabel Master Data Santri
+    var tables = formBox.querySelectorAll('table');
+    var santriTable = null;
+    for (var t = 0; t < tables.length; t++) {
+      if (/KAMAR/i.test(tables[t].innerHTML) && /NIS/i.test(tables[t].innerHTML)) {
+        santriTable = tables[t];
+        break;
+      }
+    }
+    if (!santriTable) return;
+
+    var headRow = santriTable.querySelector('thead tr');
+    if (headRow && !headRow.dataset.pphmColsAdded) {
+      headRow.dataset.pphmColsAdded = '1';
+      var ths = headRow.querySelectorAll('th');
+      var refTh = ths[4] || null; // sebelum kolom WALI
+      var thKelas = document.createElement('th');
+      thKelas.textContent = 'KELAS';
+      var thDesa = document.createElement('th');
+      thDesa.textContent = 'ASAL DESA';
+      if (refTh) {
+        headRow.insertBefore(thKelas, refTh);
+        headRow.insertBefore(thDesa, refTh);
+      } else {
+        headRow.appendChild(thKelas);
+        headRow.appendChild(thDesa);
+      }
+    }
+
+    var map = loadExtraMap();
+    var bodyRows = santriTable.querySelectorAll('tbody tr');
+    for (var r = 0; r < bodyRows.length; r++) {
+      var tr = bodyRows[r];
+      var tds = tr.querySelectorAll('td');
+      if (tds.length < 5) continue;
+      var rowNis = tds[0].textContent.trim();
+      if (!rowNis) continue;
+
+      var tdKelas, tdDesa;
+      if (!tr.dataset.pphmRowEnhanced) {
+        tr.dataset.pphmRowEnhanced = '1';
+        var refTd = tds[4];
+        tdKelas = document.createElement('td');
+        tdKelas.className = 'pphm-td-kelas';
+        tdKelas.style.cssText = 'cursor:pointer;color:#065f46;font-weight:500;';
+        tdKelas.title = 'Klik untuk isi/ubah Kelas';
+
+        tdDesa = document.createElement('td');
+        tdDesa.className = 'pphm-td-desa';
+        tdDesa.style.cssText = 'cursor:pointer;color:#065f46;font-weight:500;';
+        tdDesa.title = 'Klik untuk isi/ubah Asal Desa';
+
+        tr.insertBefore(tdKelas, refTd);
+        tr.insertBefore(tdDesa, refTd);
+
+        (function(nisTarget, cellK, cellD) {
+          cellK.addEventListener('click', function() {
+            var cur = (loadExtraMap()[nisTarget] || {}).kelas || '';
+            var val = prompt('Masukkan Kelas untuk NIS ' + nisTarget + ':', cur);
+            if (val !== null) {
+              saveExtraForNis(nisTarget, val.trim(), undefined);
+              cellK.textContent = val.trim() || '+ Isi Kelas';
+            }
+          });
+          cellD.addEventListener('click', function() {
+            var cur = (loadExtraMap()[nisTarget] || {}).desa || '';
+            var val = prompt('Masukkan Asal Desa untuk NIS ' + nisTarget + ':', cur);
+            if (val !== null) {
+              saveExtraForNis(nisTarget, undefined, val.trim());
+              cellD.textContent = val.trim() || '+ Isi Desa';
+            }
+          });
+        })(rowNis, tdKelas, tdDesa);
+      } else {
+        tdKelas = tr.querySelector('.pphm-td-kelas');
+        tdDesa = tr.querySelector('.pphm-td-desa');
+      }
+
+      var info = map[rowNis] || {};
+      if (tdKelas) tdKelas.textContent = info.kelas || '+ Isi Kelas';
+      if (tdDesa) tdDesa.textContent = info.desa || '+ Isi Desa';
+    }
+  }
+
+  // 2. Pencarian 4 Pilihan di Portal Depan (Nama, Kelas, Asal Desa, NIS)
   function initPphmSearch() {
     var selects = document.querySelectorAll('select');
     var modeSelect = null;
@@ -3439,9 +3672,7 @@ renderPortal();
 
     function updateFieldUI() {
       var m = modeSelect.value;
-      if (extraInput && extraInput.parentElement) {
-        extraInput.parentElement.style.display = 'none';
-      }
+      if (extraInput && extraInput.parentElement) extraInput.parentElement.style.display = 'none';
       if (mainInput) {
         mainInput.style.display = '';
         if (mainInput.parentElement) mainInput.parentElement.style.display = '';
@@ -3451,10 +3682,10 @@ renderPortal();
 
       if (m === 'nama') {
         if (inputLabel) inputLabel.textContent = 'Nama Santri';
-        if (mainInput) mainInput.placeholder = 'Contoh: Ahmad Fauzi';
+        if (mainInput) mainInput.placeholder = 'Contoh: Ahmad Fauzan';
       } else if (m === 'kelas') {
         if (inputLabel) inputLabel.textContent = 'Kelas';
-        if (mainInput) mainInput.placeholder = 'Contoh: 1 Ula / VII';
+        if (mainInput) mainInput.placeholder = 'Contoh: VII A / 1 Ula';
       } else if (m === 'desa') {
         if (inputLabel) inputLabel.textContent = 'Asal Desa';
         if (mainInput) mainInput.placeholder = 'Contoh: Pondokdalem';
@@ -3475,8 +3706,8 @@ renderPortal();
       function checkArr(arr) {
         if (Array.isArray(arr) && arr.length > 0 && typeof arr[0] === 'object' && arr[0] !== null) {
           var keys = Object.keys(arr[0]).join(',').toLowerCase();
-          if (keys.indexOf('nis') !== -1 && keys.indexOf('nama') !== -1) {
-            if (arr.length > found.length) found = arr;
+          if (keys.indexOf('nis') !== -1 && keys.indexOf('nama') !== -1 && arr.length > found.length) {
+            found = arr;
           }
         }
       }
@@ -3497,7 +3728,9 @@ renderPortal();
       if (found.length === 0) {
         try {
           for (var i = 0; i < localStorage.length; i++) {
-            var raw = localStorage.getItem(localStorage.key(i));
+            var key = localStorage.key(i);
+            if (key === EXTRA_KEY) continue;
+            var raw = localStorage.getItem(key);
             if (raw && raw.indexOf('nis') !== -1 && raw.indexOf('nama') !== -1) {
               var parsed = JSON.parse(raw);
               checkArr(parsed);
@@ -3508,7 +3741,16 @@ renderPortal();
           }
         } catch (err2) {}
       }
-      return found;
+      var extraMap = loadExtraMap();
+      return found.map(function(item) {
+        var copy = Object.assign({}, item);
+        var nis = String(copy.nis || '').trim();
+        if (extraMap[nis]) {
+          if (extraMap[nis].kelas) copy.kelas = extraMap[nis].kelas;
+          if (extraMap[nis].desa) copy.desa = extraMap[nis].desa;
+        }
+        return copy;
+      });
     }
 
     function pickField(obj, regex) {
@@ -3571,9 +3813,9 @@ renderPortal();
         var nama = pickField(item, /nama/i);
         var kelas = pickField(item, /kelas|rombel/i) || '-';
         var desa = pickField(item, /desa|asal|alamat/i) || '-';
-        html += '<button type="button" class="pphm-pick-santri" data-nis="' + nis.replace(/"/g, '&quot;') + '" style="text-align:left;padding:10px 12px;border:1px solid #d1fae5;border-radius:10px;background:#f0fdf4;cursor:pointer;">' +
+        html += '<button type="button" class="pphm-pick-santri" data-nis="' + nis.replace(/"/g, '"') + '" style="text-align:left;padding:10px 12px;border:1px solid #d1fae5;border-radius:10px;background:#f0fdf4;cursor:pointer;">' +
           '<div style="font-weight:700;color:#064e3b;font-size:14px;">' + nama + '</div>' +
-          '<div style="font-size:12px;color:#374151;margin-top:2px;">NIS: ' + nis + ' • Kelas: ' + kelas + ' • Desa/Alamat: ' + desa + '</div>' +
+          '<div style="font-size:12px;color:#374151;margin-top:2px;">NIS: ' + nis + ' • Kelas: ' + kelas + ' • Asal Desa: ' + desa + '</div>' +
           '</button>';
       });
       resultBox.innerHTML = html;
@@ -3586,19 +3828,18 @@ renderPortal();
       }
     }
 
-    if (searchBtn) {
-      searchBtn.addEventListener('click', runCustomSearch, true);
-    }
+    if (searchBtn) searchBtn.addEventListener('click', runCustomSearch, true);
     if (mainInput) {
       mainInput.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter' && modeSelect.value !== 'nis') {
-          runCustomSearch(e);
-        }
+        if (e.key === 'Enter' && modeSelect.value !== 'nis') runCustomSearch(e);
       }, true);
     }
   }
 
-  setInterval(initPphmSearch, 500);
+  setInterval(function() {
+    initMasterSantriFields();
+    initPphmSearch();
+  }, 500);
 })();
 </script>
 </body>
