@@ -4318,5 +4318,285 @@ renderPortal();
   }, 600);
 })();
 </script>
+<script>
+(function() {
+  function setNativeValue(el, val) {
+    if (!el) return;
+    var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (desc && desc.set) {
+      desc.set.call(el, val);
+    } else {
+      el.value = val;
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function collectPelanggaranLogs() {
+    var logs = [];
+    var seen = {};
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var key = localStorage.key(i);
+        if (!key || /^pphm_/i.test(key)) continue;
+        var raw = localStorage.getItem(key);
+        if (!raw || (raw[0] !== '{' && raw[0] !== '[')) continue;
+        var parsed = JSON.parse(raw);
+        var candidates = [];
+        if (Array.isArray(parsed)) {
+          candidates.push(parsed);
+        } else if (parsed && typeof parsed === 'object') {
+          for (var k in parsed) {
+            if (Array.isArray(parsed[k])) candidates.push(parsed[k]);
+          }
+        }
+        candidates.forEach(function(arr) {
+          arr.forEach(function(item) {
+            if (!item || typeof item !== 'object') return;
+            var hasPoin = item.poin !== undefined || item.bobot !== undefined || item.bobotPoin !== undefined;
+            var hasPelanggaran = item.pelanggaran || item.jenisPelanggaran || item.jenis || item.tazir || item.pembinaan;
+            var namaSantri = item.namaSantri || item.santri || item.nama || '';
+            if (hasPoin && hasPelanggaran && namaSantri) {
+              var sig = [item.tanggal || item.waktu || '', namaSantri, hasPelanggaran, item.poin || item.bobot || item.bobotPoin].join('|');
+              if (!seen[sig]) {
+                seen[sig] = true;
+                logs.push({
+                  tanggal: item.tanggal || item.tgl || item.waktu || '-',
+                  santri: namaSantri,
+                  nis: item.nis || '',
+                  jenis: item.jenisPelanggaran || item.pelanggaran || item.jenis || '-',
+                  poin: Number(item.poin !== undefined ? item.poin : (item.bobot !== undefined ? item.bobot : item.bobotPoin)) || 0,
+                  tazir: item.tazir || item.bentukTazir || item.pembinaan || item.keterangan || '-',
+                  pelapor: item.pelapor || item.petugas || item.pengurus || '-',
+                  status: item.status || (item.tuntas ? 'Tuntas' : 'Pembinaan')
+                });
+              }
+            }
+          });
+        });
+      }
+    } catch (e) {}
+    return logs.reverse();
+  }
+
+  function renderOrToggleLogPanel(filterMode) {
+    var existing = document.getElementById('pphm-log-riwayat-panel');
+    if (existing && !filterMode) {
+      existing.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      var inp = existing.querySelector('input');
+      if (inp) inp.focus();
+      return;
+    }
+
+    var anchorTable = null;
+    var tables = document.querySelectorAll('table');
+    for (var t = 0; t < tables.length; t++) {
+      if (/POIN AKTIF/i.test(tables[t].innerHTML) && /STATUS PEMBINAAN/i.test(tables[t].innerHTML)) {
+        anchorTable = tables[t].closest('div[class*="card"], section') || tables[t].parentElement;
+        break;
+      }
+    }
+    if (!anchorTable) return;
+
+    if (!existing) {
+      existing = document.createElement('div');
+      existing.id = 'pphm-log-riwayat-panel';
+      existing.style.cssText = 'margin-top:16px;padding:16px;border-radius:14px;background:#ffffff;border:1px solid #cbd5e1;box-shadow:0 4px 12px rgba(0,0,0,0.06);';
+      anchorTable.insertAdjacentElement('afterend', existing);
+    }
+
+    var logs = collectPelanggaranLogs();
+    var titleText = filterMode === 'ortu'
+      ? 'Daftar Santri Panggilan Ortu / Evaluasi Kiyai (Poin Aktif 10 atau Lebih)'
+      : 'Riwayat Log Lengkap Pelanggaran & Pembinaan (' + logs.length + ' Catatan)';
+
+    existing.innerHTML =
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">' +
+      '<strong style="font-size:15px;color:#0f172a;">' + titleText + '</strong>' +
+      '<div style="display:flex;gap:6px;">' +
+      '<button type="button" id="pphm-log-show-all" style="padding:5px 10px;border-radius:8px;border:1px solid #10b981;background:#ecfdf5;color:#065f46;font-size:12px;font-weight:600;cursor:pointer;">Semua Log</button>' +
+      '<button type="button" id="pphm-log-close" style="padding:5px 10px;border-radius:8px;border:1px solid #cbd5e1;background:#f8fafc;color:#475569;font-size:12px;cursor:pointer;">Tutup</button>' +
+      '</div></div>' +
+      '<input type="text" id="pphm-log-search" placeholder="Ketik nama santri, jenis pelanggaran, atau nama pelapor..." style="width:100%;padding:8px 12px;margin-bottom:10px;border-radius:8px;border:1px solid #94a3b8;font-size:13px;" />' +
+      '<div id="pphm-log-body" style="overflow-x:auto;"></div>';
+
+    var bodyDiv = document.getElementById('pphm-log-body');
+    var searchInp = document.getElementById('pphm-log-search');
+
+    function drawRows(q) {
+      var query = (q || '').toLowerCase().trim();
+      var filtered = logs.filter(function(item) {
+        if (filterMode === 'ortu' && item.poin < 10) return false;
+        if (!query) return true;
+        return (item.santri + ' ' + item.nis + ' ' + item.jenis + ' ' + item.tazir + ' ' + item.pelapor + ' ' + item.tanggal).toLowerCase().indexOf(query) !== -1;
+      });
+
+      if (filtered.length === 0) {
+        bodyDiv.innerHTML = '<div style="padding:14px;border-radius:8px;background:#f8fafc;color:#475569;font-size:13px;">' +
+          (filterMode === 'ortu'
+            ? 'Belum ada santri yang mencapai 10 poin aktif untuk Panggilan Ortu / Evaluasi Kiyai.'
+            : 'Tidak ada catatan riwayat log yang cocok dengan pencarian.') +
+          '</div>';
+        return;
+      }
+
+      var rowsHtml = filtered.map(function(r) {
+        var poinBadge = r.poin < 0
+          ? '<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:999px;font-weight:700;font-size:12px;">' + r.poin + ' Poin</span>'
+          : '<span style="background:#fee2e2;color:#991b1b;padding:2px 8px;border-radius:999px;font-weight:700;font-size:12px;">+' + r.poin + ' Poin</span>';
+        return '<tr style="border-bottom:1px solid #e2e8f0;">' +
+          '<td style="padding:8px;font-size:12px;white-space:nowrap;">' + r.tanggal + '</td>' +
+          '<td style="padding:8px;font-size:13px;font-weight:600;">' + r.santri + (r.nis ? ' <span style="color:#64748b;font-weight:400;">(' + r.nis + ')</span>' : '') + '</td>' +
+          '<td style="padding:8px;font-size:12px;">' + r.jenis + '</td>' +
+          '<td style="padding:8px;white-space:nowrap;">' + poinBadge + '</td>' +
+          '<td style="padding:8px;font-size:12px;">' + r.tazir + '</td>' +
+          '<td style="padding:8px;font-size:12px;color:#065f46;font-weight:600;">' + r.pelapor + '</td>' +
+          '</tr>';
+      }).join('');
+
+      bodyDiv.innerHTML =
+        '<table style="width:100%;border-collapse:collapse;text-align:left;">' +
+        '<thead><tr style="background:#f1f5f9;font-size:11px;color:#475569;text-transform:uppercase;">' +
+        '<th style="padding:8px;">Tanggal</th><th style="padding:8px;">Santri</th><th style="padding:8px;">Pelanggaran / Keterangan</th><th style="padding:8px;">Poin</th><th style="padding:8px;">Ta\'zir / Pembinaan</th><th style="padding:8px;">Pelapor</th>' +
+        '</tr></thead><tbody>' + rowsHtml + '</tbody></table>';
+    }
+
+    drawRows('');
+    searchInp.addEventListener('input', function() { drawRows(searchInp.value); });
+    document.getElementById('pphm-log-show-all').onclick = function() { renderOrToggleLogPanel(''); };
+    document.getElementById('pphm-log-close').onclick = function() { existing.remove(); };
+    existing.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function triggerReducePoint(namaSantri, minusVal, alasan) {
+    var allInputs = document.querySelectorAll('input');
+    var santriInp = null;
+    var poinInp = null;
+    var tazirInp = null;
+
+    for (var i = 0; i < allInputs.length; i++) {
+      var ph = (allInputs[i].placeholder || '').toLowerCase();
+      var tp = (allInputs[i].type || '').toLowerCase();
+      if (ph.indexOf('nis santri') !== -1 || ph.indexOf('cari nama') !== -1) {
+        if (allInputs[i].offsetParent) santriInp = allInputs[i];
+      } else if (tp === 'number' && allInputs[i].offsetParent) {
+        poinInp = allInputs[i];
+      } else if (ph.indexOf('membaca') !== -1 || ph.indexOf('ta\'zir') !== -1 || ph.indexOf('pembinaan') !== -1) {
+        if (allInputs[i].offsetParent) tazirInp = allInputs[i];
+      }
+    }
+
+    if (santriInp) {
+      setNativeValue(santriInp, namaSantri);
+      setTimeout(function() {
+        var optItems = document.querySelectorAll('li, div[role="option"], button');
+        for (var o = 0; o < optItems.length; o++) {
+          if (optItems[o].offsetParent && optItems[o].textContent.toLowerCase().indexOf(namaSantri.toLowerCase()) !== -1 && optItems[o].textContent.length < 80) {
+            optItems[o].click();
+            break;
+          }
+        }
+        if (poinInp) setNativeValue(poinInp, String(minusVal));
+        if (tazirInp) setNativeValue(tazirInp, alasan);
+        var btns = document.querySelectorAll('button');
+        for (var b = 0; b < btns.length; b++) {
+          if (/catat pelanggaran/i.test(btns[b].textContent)) {
+            btns[b].scrollIntoView({ behavior: 'smooth', block: 'center' });
+            btns[b].click();
+            break;
+          }
+        }
+      }, 250);
+    }
+  }
+
+  function enhancePelanggaranPage() {
+    var bodyTxt = document.body ? document.body.innerText : '';
+    if (!/TOTAL RIWAYAT LOG/i.test(bodyTxt) || !/Daftar Santri Poin Aktif/i.test(bodyTxt)) return;
+
+    // 1. Jadikan 4 kartu atas bisa diklik
+    var allDivs = document.querySelectorAll('div');
+    for (var i = 0; i < allDivs.length; i++) {
+      var el = allDivs[i];
+      if (el.dataset.pphmCardClickable || el.children.length < 2 || el.children.length > 5) continue;
+      var txt = (el.innerText || '').trim();
+      if (txt.length > 120) continue;
+
+      if (/^TOTAL RIWAYAT LOG/i.test(txt)) {
+        el.dataset.pphmCardClickable = '1';
+        el.style.cursor = 'pointer';
+        el.title = 'Klik untuk melihat semua riwayat log pelanggaran';
+        el.addEventListener('click', function() { renderOrToggleLogPanel(''); });
+      } else if (/^PANGGILAN ORTU/i.test(txt)) {
+        el.dataset.pphmCardClickable = '1';
+        el.style.cursor = 'pointer';
+        el.title = 'Klik untuk melihat daftar santri dengan poin aktif 10 atau lebih';
+        el.addEventListener('click', function() { renderOrToggleLogPanel('ortu'); });
+      } else if (/^SANTRI MEMILIKI POIN AKTIF/i.test(txt)) {
+        el.dataset.pphmCardClickable = '1';
+        el.style.cursor = 'pointer';
+        el.addEventListener('click', function() {
+          var tbls = document.querySelectorAll('table');
+          for (var t = 0; t < tbls.length; t++) {
+            if (/POIN AKTIF/i.test(tbls[t].innerHTML)) {
+              tbls[t].scrollIntoView({ behavior: 'smooth', block: 'center' });
+              break;
+            }
+          }
+        });
+      }
+    }
+
+    // 2. Tambahkan tombol -1 Poin & Tuntas di tabel Daftar Santri Poin Aktif
+    var tables = document.querySelectorAll('table');
+    for (var t = 0; t < tables.length; t++) {
+      var tbl = tables[t];
+      if (!/POIN AKTIF/i.test(tbl.innerHTML) || !/STATUS PEMBINAAN/i.test(tbl.innerHTML)) continue;
+      var rows = tbl.querySelectorAll('tbody tr');
+      for (var r = 0; r < rows.length; r++) {
+        var tr = rows[r];
+        if (tr.dataset.pphmActionAdded) continue;
+        var tds = tr.querySelectorAll('td');
+        if (tds.length < 4) continue;
+        tr.dataset.pphmActionAdded = '1';
+
+        var namaSantri = tds[0].textContent.trim();
+        var poinMatch = tds[2].textContent.match(/\d+/);
+        var curPoin = poinMatch ? parseInt(poinMatch[0], 10) : 1;
+        var lastTd = tds[tds.length - 1];
+
+        var btnWrap = document.createElement('div');
+        btnWrap.style.cssText = 'display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle;';
+
+        var btnMin1 = document.createElement('button');
+        btnMin1.type = 'button';
+        btnMin1.textContent = '-1 Poin';
+        btnMin1.style.cssText = 'padding:3px 7px;border-radius:6px;border:1px solid #f59e0b;background:#fef3c7;color:#92400e;font-size:11px;font-weight:700;cursor:pointer;';
+
+        var btnTuntas = document.createElement('button');
+        btnTuntas.type = 'button';
+        btnTuntas.textContent = 'Tuntas';
+        btnTuntas.style.cssText = 'padding:3px 7px;border-radius:6px;border:1px solid #10b981;background:#d1fae5;color:#065f46;font-size:11px;font-weight:700;cursor:pointer;';
+
+        (function(nm, cp) {
+          btnMin1.onclick = function() {
+            triggerReducePoint(nm, -1, 'Pengurangan 1 poin (pembinaan berjalan)');
+          };
+          btnTuntas.onclick = function() {
+            triggerReducePoint(nm, -Math.abs(cp), 'Pembinaan tuntas (penghapusan ' + cp + ' poin aktif)');
+          };
+        })(namaSantri, curPoin);
+
+        btnWrap.appendChild(btnMin1);
+        btnWrap.appendChild(btnTuntas);
+        lastTd.appendChild(btnWrap);
+      }
+    }
+  }
+
+  setInterval(enhancePelanggaranPage, 700);
+})();
+</script>
 </body>
 </html>
