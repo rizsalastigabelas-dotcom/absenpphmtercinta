@@ -2754,5 +2754,79 @@ function resetAllPphmData() {
 // Initial boot
 renderPortal();
 </script>
+<!-- AUTO-SYNC REAL-TIME PPHM -->
+<div id="pphm-sync-badge" style="position:fixed;bottom:14px;right:14px;z-index:9999;background:#15803d;color:#fff;padding:6px 12px;border-radius:20px;font-size:12px;font-family:sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.25);">🟢 Tersinkron</div>
+<script>
+(function() {
+  let isPulling = false;
+  let pushTimer = null;
+  const badge = document.getElementById('pphm-sync-badge');
+  const setBadge = (text, bg) => { if (badge) { badge.textContent = text; badge.style.background = bg; } };
+
+  function getDbKey() {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      const v = localStorage.getItem(k) || '';
+      if (v.includes('bendaharaName') || v.includes('gsUrl')) return k;
+    }
+    return null;
+  }
+
+  async function autoPush() {
+    pushTimer = null;
+    if (typeof db === 'undefined' || !db.config || !db.config.gsUrl) return;
+    setBadge('🟡 Menyimpan ke Sheets...', '#b45309');
+    try {
+      await fetch(db.config.gsUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify(db)
+      });
+      setBadge('🟢 Tersinkron Otomatis', '#15803d');
+    } catch (e) {
+      setBadge('🔴 Gagal Sinkron', '#b91c1c');
+    }
+  }
+
+  const origSetItem = localStorage.setItem;
+  localStorage.setItem = function(key, val) {
+    origSetItem.apply(this, arguments);
+    if (!isPulling && typeof val === 'string' && (val.includes('bendaharaName') || val.includes('gsUrl'))) {
+      clearTimeout(pushTimer);
+      pushTimer = setTimeout(autoPush, 1200);
+    }
+  };
+
+  async function autoPull() {
+    if (typeof db === 'undefined' || !db.config || !db.config.gsUrl || pushTimer) return;
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
+    try {
+      const res = await fetch(db.config.gsUrl);
+      const remote = await res.json();
+      if (remote && typeof remote === 'object' && Object.keys(remote).length > 0) {
+        const currentUrl = db.config.gsUrl;
+        if (!remote.config) remote.config = {};
+        remote.config.gsUrl = currentUrl;
+        if (JSON.stringify(remote) !== JSON.stringify(db)) {
+          isPulling = true;
+          Object.assign(db, remote);
+          const dbKey = getDbKey();
+          if (dbKey) origSetItem.call(localStorage, dbKey, JSON.stringify(db));
+          isPulling = false;
+          try { if (typeof renderAll === 'function') renderAll(); } catch (err) {}
+          const activeNav = document.querySelector('.nav-item.active, .menu-item.active, [data-tab].active');
+          if (activeNav) activeNav.click();
+          setBadge('🟢 Data Terbaru Dimuat', '#15803d');
+        }
+      }
+    } catch (e) {}
+  }
+
+  setTimeout(autoPull, 1500);
+  setInterval(autoPull, 12000);
+})();
+</script>
 </body>
 </html>
