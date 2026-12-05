@@ -3387,5 +3387,219 @@ renderPortal();
   setInterval(pasangLogoPondok, 1000);
 })();
 </script>
+<script>
+(function() {
+  function initPphmSearch() {
+    var selects = document.querySelectorAll('select');
+    var modeSelect = null;
+    for (var i = 0; i < selects.length; i++) {
+      if (selects[i].innerHTML.indexOf('Gunakan NIS') !== -1 || selects[i].innerHTML.indexOf('4 Digit') !== -1) {
+        modeSelect = selects[i];
+        break;
+      }
+    }
+    if (!modeSelect || modeSelect.dataset.pphmCustom === '1') return;
+    modeSelect.dataset.pphmCustom = '1';
+
+    modeSelect.innerHTML =
+      '<option value="nama">1. Nama</option>' +
+      '<option value="kelas">2. Kelas</option>' +
+      '<option value="desa">3. Asal Desa</option>' +
+      '<option value="nis">4. NIS</option>';
+
+    var card = modeSelect.closest('div[class*="card"], form, section') || modeSelect.parentElement.parentElement;
+    var inputs = card ? card.querySelectorAll('input[type="text"], input[type="search"], input[type="number"], input:not([type])') : [];
+    var mainInput = inputs[0] || null;
+    var extraInput = inputs[1] || null;
+
+    var inputLabel = null;
+    if (mainInput && mainInput.parentElement) {
+      inputLabel = mainInput.parentElement.querySelector('label') || mainInput.previousElementSibling;
+    }
+
+    var searchBtn = null;
+    if (card) {
+      var btns = card.querySelectorAll('button');
+      for (var b = 0; b < btns.length; b++) {
+        if (/cari|cek|tampil|lihat|search/i.test(btns[b].textContent)) {
+          searchBtn = btns[b];
+          break;
+        }
+      }
+    }
+
+    var resultBox = document.createElement('div');
+    resultBox.id = 'pphm-custom-search-results';
+    resultBox.style.cssText = 'margin-top:12px;display:none;flex-direction:column;gap:8px;';
+    if (searchBtn && searchBtn.parentElement) {
+      searchBtn.parentElement.insertAdjacentElement('afterend', resultBox);
+    } else if (card) {
+      card.appendChild(resultBox);
+    }
+
+    function updateFieldUI() {
+      var m = modeSelect.value;
+      if (extraInput && extraInput.parentElement) {
+        extraInput.parentElement.style.display = 'none';
+      }
+      if (mainInput) {
+        mainInput.style.display = '';
+        if (mainInput.parentElement) mainInput.parentElement.style.display = '';
+      }
+      resultBox.style.display = 'none';
+      resultBox.innerHTML = '';
+
+      if (m === 'nama') {
+        if (inputLabel) inputLabel.textContent = 'Nama Santri';
+        if (mainInput) mainInput.placeholder = 'Contoh: Ahmad Fauzi';
+      } else if (m === 'kelas') {
+        if (inputLabel) inputLabel.textContent = 'Kelas';
+        if (mainInput) mainInput.placeholder = 'Contoh: 1 Ula / VII';
+      } else if (m === 'desa') {
+        if (inputLabel) inputLabel.textContent = 'Asal Desa';
+        if (mainInput) mainInput.placeholder = 'Contoh: Pondokdalem';
+      } else {
+        if (inputLabel) inputLabel.textContent = 'NIS Santri';
+        if (mainInput) mainInput.placeholder = 'Contoh: 2026001';
+      }
+    }
+
+    modeSelect.addEventListener('change', function(e) {
+      e.stopImmediatePropagation();
+      updateFieldUI();
+    }, true);
+    updateFieldUI();
+
+    function getSantriList() {
+      var found = [];
+      function checkArr(arr) {
+        if (Array.isArray(arr) && arr.length > 0 && typeof arr[0] === 'object' && arr[0] !== null) {
+          var keys = Object.keys(arr[0]).join(',').toLowerCase();
+          if (keys.indexOf('nis') !== -1 && keys.indexOf('nama') !== -1) {
+            if (arr.length > found.length) found = arr;
+          }
+        }
+      }
+      try {
+        for (var k in window) {
+          if (!Object.prototype.hasOwnProperty.call(window, k)) continue;
+          if (/^(window|document|location|history|navigator|frames|self|top|parent|localStorage|sessionStorage|caches|indexedDB|performance|styleMedia|crypto|visualViewport|clientInformation)$/i.test(k)) continue;
+          var val = window[k];
+          if (!val || typeof val !== 'object' || val.nodeType) continue;
+          checkArr(val);
+          if (!Array.isArray(val)) {
+            for (var sub in val) {
+              if (Object.prototype.hasOwnProperty.call(val, sub)) checkArr(val[sub]);
+            }
+          }
+        }
+      } catch (err) {}
+      if (found.length === 0) {
+        try {
+          for (var i = 0; i < localStorage.length; i++) {
+            var raw = localStorage.getItem(localStorage.key(i));
+            if (raw && raw.indexOf('nis') !== -1 && raw.indexOf('nama') !== -1) {
+              var parsed = JSON.parse(raw);
+              checkArr(parsed);
+              if (parsed && typeof parsed === 'object') {
+                for (var p in parsed) checkArr(parsed[p]);
+              }
+            }
+          }
+        } catch (err2) {}
+      }
+      return found;
+    }
+
+    function pickField(obj, regex) {
+      var keys = Object.keys(obj);
+      for (var i = 0; i < keys.length; i++) {
+        if (regex.test(keys[i]) && obj[keys[i]]) return String(obj[keys[i]]);
+      }
+      return '';
+    }
+
+    function openByNis(nisValue) {
+      if (!mainInput || !searchBtn) return;
+      var currentMode = modeSelect.value;
+      var optNis = document.createElement('option');
+      optNis.value = 'nis';
+      optNis.textContent = 'Gunakan NIS Santri';
+      modeSelect.insertBefore(optNis, modeSelect.firstChild);
+      modeSelect.selectedIndex = 0;
+      mainInput.value = nisValue;
+      searchBtn.dataset.pphmBypass = '1';
+      searchBtn.click();
+      delete searchBtn.dataset.pphmBypass;
+      modeSelect.removeChild(optNis);
+      modeSelect.value = currentMode;
+    }
+
+    function runCustomSearch(e) {
+      if (searchBtn && searchBtn.dataset.pphmBypass === '1') return;
+      var m = modeSelect.value;
+      if (m === 'nis') return;
+
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      var q = mainInput ? mainInput.value.trim().toLowerCase() : '';
+      if (!q) {
+        resultBox.style.display = 'block';
+        resultBox.innerHTML = '<div style="padding:10px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:13px;">Silakan ketik kata kunci pencarian terlebih dahulu.</div>';
+        return;
+      }
+
+      var list = getSantriList();
+      var matches = list.filter(function(item) {
+        var target = '';
+        if (m === 'nama') target = pickField(item, /nama/i);
+        else if (m === 'kelas') target = pickField(item, /kelas|rombel|tingkat/i);
+        else if (m === 'desa') target = pickField(item, /desa|asal|alamat|kampung|dusun/i);
+        return target.toLowerCase().indexOf(q) !== -1;
+      });
+
+      resultBox.style.display = 'flex';
+      if (matches.length === 0) {
+        resultBox.innerHTML = '<div style="padding:10px;border-radius:8px;background:#fffbeb;color:#92400e;font-size:13px;">Data santri tidak ditemukan untuk pencarian tersebut.</div>';
+        return;
+      }
+
+      var html = '<div style="font-size:12px;font-weight:600;color:#065f46;">Ditemukan ' + matches.length + ' santri (klik untuk membuka):</div>';
+      matches.slice(0, 30).forEach(function(item) {
+        var nis = pickField(item, /^nis$/i) || pickField(item, /nis/i);
+        var nama = pickField(item, /nama/i);
+        var kelas = pickField(item, /kelas|rombel/i) || '-';
+        var desa = pickField(item, /desa|asal|alamat/i) || '-';
+        html += '<button type="button" class="pphm-pick-santri" data-nis="' + nis.replace(/"/g, '&quot;') + '" style="text-align:left;padding:10px 12px;border:1px solid #d1fae5;border-radius:10px;background:#f0fdf4;cursor:pointer;">' +
+          '<div style="font-weight:700;color:#064e3b;font-size:14px;">' + nama + '</div>' +
+          '<div style="font-size:12px;color:#374151;margin-top:2px;">NIS: ' + nis + ' • Kelas: ' + kelas + ' • Desa/Alamat: ' + desa + '</div>' +
+          '</button>';
+      });
+      resultBox.innerHTML = html;
+
+      var pickBtns = resultBox.querySelectorAll('.pphm-pick-santri');
+      for (var p = 0; p < pickBtns.length; p++) {
+        pickBtns[p].addEventListener('click', function() {
+          openByNis(this.getAttribute('data-nis'));
+        });
+      }
+    }
+
+    if (searchBtn) {
+      searchBtn.addEventListener('click', runCustomSearch, true);
+    }
+    if (mainInput) {
+      mainInput.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' && modeSelect.value !== 'nis') {
+          runCustomSearch(e);
+        }
+      }, true);
+    }
+  }
+
+  setInterval(initPphmSearch, 500);
+})();
+</script>
 </body>
 </html>
