@@ -3842,5 +3842,441 @@ renderPortal();
   }, 500);
 })();
 </script>
+<script>
+(function() {
+  var CFG_KEY = 'pphm_pengurus_tugas_v2';
+  var MANUAL_KEY = 'pphm_pengurus_manual_v2';
+  var ACTIVE_KEY = 'pphm_active_petugas_v2';
+
+  function loadTugasMap() {
+    try {
+      return JSON.parse(localStorage.getItem(CFG_KEY) || '{}') || {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveTugas(nama, tugas) {
+    if (!nama) return;
+    var map = loadTugasMap();
+    map[nama.trim()] = (tugas || '').trim();
+    try {
+      localStorage.setItem(CFG_KEY, JSON.stringify(map));
+    } catch (e) {}
+  }
+
+  function loadManualList() {
+    try {
+      var arr = JSON.parse(localStorage.getItem(MANUAL_KEY) || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function addManualName(nama) {
+    if (!nama) return;
+    var nm = nama.trim();
+    var arr = loadManualList();
+    if (arr.indexOf(nm) === -1) {
+      arr.push(nm);
+      try { localStorage.setItem(MANUAL_KEY, JSON.stringify(arr)); } catch (e) {}
+    }
+  }
+
+  function removeManualName(nama) {
+    var nm = (nama || '').trim();
+    var arr = loadManualList().filter(function(item) { return item !== nm; });
+    try { localStorage.setItem(MANUAL_KEY, JSON.stringify(arr)); } catch (e) {}
+    var map = loadTugasMap();
+    delete map[nm];
+    try { localStorage.setItem(CFG_KEY, JSON.stringify(map)); } catch (e) {}
+  }
+
+  function getActivePetugas() {
+    try {
+      return JSON.parse(localStorage.getItem(ACTIVE_KEY) || 'null');
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function setActivePetugas(nama, tugas) {
+    if (!nama) {
+      localStorage.removeItem(ACTIVE_KEY);
+      return;
+    }
+    var map = loadTugasMap();
+    var info = { nama: nama.trim(), tugas: tugas !== undefined ? tugas : (map[nama.trim()] || '') };
+    try {
+      localStorage.setItem(ACTIVE_KEY, JSON.stringify(info));
+    } catch (e) {}
+  }
+
+  function getAllPengurusList() {
+    var map = loadTugasMap();
+    var names = [];
+    var tableNames = [];
+
+    var tables = document.querySelectorAll('table');
+    for (var t = 0; t < tables.length; t++) {
+      var tbl = tables[t];
+      if (/JABATAN|DIVISI|TUGAS/i.test(tbl.innerHTML) && /NAMA/i.test(tbl.innerHTML) && !/NIS/i.test(tbl.innerHTML)) {
+        var rows = tbl.querySelectorAll('tbody tr');
+        for (var r = 0; r < rows.length; r++) {
+          var tds = rows[r].querySelectorAll('td');
+          if (tds.length >= 2) {
+            var nmCell = tds[0].textContent.trim();
+            if (nmCell && tableNames.indexOf(nmCell) === -1) {
+              tableNames.push(nmCell);
+              if (map[nmCell] === undefined) map[nmCell] = tds[1].textContent.trim();
+            }
+          }
+        }
+      }
+    }
+
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var key = localStorage.key(i);
+        if (!key || key === CFG_KEY || key === MANUAL_KEY || key === ACTIVE_KEY) continue;
+        var raw = localStorage.getItem(key);
+        if (raw && /pengurus/i.test(raw) && (raw[0] === '{' || raw[0] === '[')) {
+          var parsed = JSON.parse(raw);
+          var arr = Array.isArray(parsed) ? parsed : (parsed.pengurus || parsed.daftarPengurus || []);
+          if (Array.isArray(arr)) {
+            arr.forEach(function(item) {
+              if (item && typeof item === 'object' && item.nama) {
+                var nm = String(item.nama).trim();
+                if (nm && names.indexOf(nm) === -1) {
+                  names.push(nm);
+                  if (map[nm] === undefined) map[nm] = item.tugas || item.jabatan || '';
+                }
+              }
+            });
+          }
+        }
+      }
+    } catch (e) {}
+
+    tableNames.forEach(function(nm) {
+      if (names.indexOf(nm) === -1) names.push(nm);
+    });
+
+    loadManualList().forEach(function(nm) {
+      if (nm && names.indexOf(nm) === -1) names.push(nm);
+    });
+
+    return names.map(function(nm) {
+      return { nama: nm, tugas: map[nm] || '' };
+    });
+  }
+
+  function stampReporter(obj, activeName) {
+    if (!obj || typeof obj !== 'object' || !activeName) return false;
+    var changed = false;
+    if (Array.isArray(obj)) {
+      for (var i = 0; i < obj.length; i++) {
+        if (stampReporter(obj[i], activeName)) changed = true;
+      }
+      return changed;
+    }
+
+    var reporterKeys = ['pelapor', 'petugas', 'pengurus', 'oleh', 'dicatatOleh', 'namaPetugas', 'createdBy'];
+    for (var k in obj) {
+      if (!Object.prototype.hasOwnProperty.call(obj, k)) continue;
+      var val = obj[k];
+      if (typeof val === 'string' && /pengurus\s*terpadu/i.test(val.trim())) {
+        obj[k] = activeName;
+        changed = true;
+      } else if (reporterKeys.indexOf(k) !== -1 && (!val || /pengurus/i.test(String(val)))) {
+        obj[k] = activeName;
+        changed = true;
+      } else if (val && typeof val === 'object') {
+        if (stampReporter(val, activeName)) changed = true;
+      }
+    }
+
+    if ((obj.nis || obj.santri || obj.kegiatan || obj.status) && (obj.tanggal || obj.waktu || obj.id) && !obj.pelapor) {
+      obj.pelapor = activeName;
+      changed = true;
+    }
+    return changed;
+  }
+
+  if (!window.__pphmPetugasHookedV2) {
+    window.__pphmPetugasHookedV2 = true;
+    var origSetItem = Storage.prototype.setItem;
+    var inHook = false;
+    Storage.prototype.setItem = function(key, val) {
+      var active = getActivePetugas();
+      if (!inHook && active && active.nama && key !== CFG_KEY && key !== MANUAL_KEY && key !== ACTIVE_KEY && typeof val === 'string' && (val[0] === '{' || val[0] === '[')) {
+        try {
+          inHook = true;
+          var parsed = JSON.parse(val);
+          if (stampReporter(parsed, active.nama)) {
+            val = JSON.stringify(parsed);
+          }
+        } catch (e) {} finally {
+          inHook = false;
+        }
+      }
+      return origSetItem.call(this, key, val);
+    };
+
+    if (window.fetch) {
+      var origFetch = window.fetch;
+      window.fetch = function(input, init) {
+        var active = getActivePetugas();
+        try {
+          if (active && active.nama && init && typeof init.body === 'string' && (init.body[0] === '{' || init.body[0] === '[')) {
+            var bodyObj = JSON.parse(init.body);
+            if (stampReporter(bodyObj, active.nama)) {
+              init = Object.assign({}, init, { body: JSON.stringify(bodyObj) });
+            }
+          }
+        } catch (e) {}
+        return origFetch.call(this, input, init);
+      };
+    }
+  }
+
+  function enhanceLoginForm() {
+    var passInputs = document.querySelectorAll('input[type="password"]');
+    for (var i = 0; i < passInputs.length; i++) {
+      var passEl = passInputs[i];
+      if (!passEl.offsetParent) continue;
+      var formBox = passEl.closest('form, div[class*="modal"], div[class*="card"], div[class*="login"]') || passEl.parentElement.parentElement;
+      if (!formBox || formBox.querySelector('#pphm-login-petugas-wrap')) continue;
+
+      var roleSelect = formBox.querySelector('select');
+      var wrap = document.createElement('div');
+      wrap.id = 'pphm-login-petugas-wrap';
+      wrap.style.cssText = 'margin:10px 0;padding:10px;border-radius:10px;background:#ecfdf5;border:1px solid #6ee7b7;';
+
+      var lbl = document.createElement('div');
+      lbl.textContent = 'Masuk Sebagai Pengurus (Nama Pelapor):';
+      lbl.style.cssText = 'font-size:12px;font-weight:700;color:#065f46;margin-bottom:6px;';
+
+      var sel = document.createElement('select');
+      sel.id = 'pphm-login-petugas-select';
+      sel.style.cssText = 'width:100%;padding:8px 10px;border-radius:8px;border:1px solid #10b981;background:#fff;font-size:13px;color:#111827;';
+
+      function fillOptions() {
+        var prev = sel.value;
+        sel.innerHTML = '';
+        var list = getAllPengurusList();
+        list.forEach(function(p) {
+          var opt = document.createElement('option');
+          opt.value = p.nama;
+          opt.textContent = p.nama + (p.tugas ? ' (' + p.tugas + ')' : '');
+          sel.appendChild(opt);
+        });
+        var optManual = document.createElement('option');
+        optManual.value = '__manual__';
+        optManual.textContent = '+ Ketik Nama Pengurus Lainnya...';
+        sel.appendChild(optManual);
+        if (prev) sel.value = prev;
+        if (!sel.value && sel.options.length > 0) sel.selectedIndex = 0;
+      }
+      fillOptions();
+
+      var manualInput = document.createElement('input');
+      manualInput.type = 'text';
+      manualInput.placeholder = 'Ketik nama pengurus baru...';
+      manualInput.style.cssText = 'display:none;width:100%;margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid #10b981;font-size:13px;';
+
+      var delManualBtn = document.createElement('button');
+      delManualBtn.type = 'button';
+      delManualBtn.textContent = 'Hapus Nama Terpilih';
+      delManualBtn.style.cssText = 'display:none;margin-top:6px;padding:4px 8px;border-radius:6px;border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;font-size:11px;cursor:pointer;';
+
+      function updateManualUI() {
+        var isManualOpt = sel.value === '__manual__';
+        manualInput.style.display = isManualOpt ? 'block' : 'none';
+        var isSavedManual = loadManualList().indexOf(sel.value) !== -1;
+        delManualBtn.style.display = (!isManualOpt && isSavedManual) ? 'inline-block' : 'none';
+      }
+      sel.addEventListener('change', updateManualUI);
+      updateManualUI();
+
+      delManualBtn.addEventListener('click', function() {
+        if (sel.value && sel.value !== '__manual__') {
+          removeManualName(sel.value);
+          fillOptions();
+          updateManualUI();
+        }
+      });
+
+      wrap.appendChild(lbl);
+      wrap.appendChild(sel);
+      wrap.appendChild(manualInput);
+      wrap.appendChild(delManualBtn);
+      passEl.parentElement.insertAdjacentElement('afterend', wrap);
+
+      function syncVisibility() {
+        if (!roleSelect) {
+          wrap.style.display = 'block';
+          return;
+        }
+        var txt = (roleSelect.options[roleSelect.selectedIndex] ? roleSelect.options[roleSelect.selectedIndex].text : roleSelect.value) || '';
+        wrap.style.display = /pengurus/i.test(txt) ? 'block' : 'none';
+      }
+      if (roleSelect) roleSelect.addEventListener('change', syncVisibility);
+      syncVisibility();
+
+      var btns = formBox.querySelectorAll('button');
+      for (var b = 0; b < btns.length; b++) {
+        if (/masuk|login/i.test(btns[b].textContent)) {
+          btns[b].addEventListener('click', function() {
+            if (wrap.style.display === 'none') {
+              setActivePetugas('');
+              return;
+            }
+            var chosenName = sel.value === '__manual__' ? manualInput.value.trim() : sel.value;
+            if (chosenName) {
+              if (sel.value === '__manual__') addManualName(chosenName);
+              var map = loadTugasMap();
+              setActivePetugas(chosenName, map[chosenName] || '');
+            }
+          }, true);
+        }
+      }
+    }
+  }
+
+  function enhanceDaftarPengurusTab() {
+    var tables = document.querySelectorAll('table');
+    for (var t = 0; t < tables.length; t++) {
+      var tbl = tables[t];
+      if (!/JABATAN|DIVISI|TUGAS/i.test(tbl.innerHTML) || !/NAMA/i.test(tbl.innerHTML)) continue;
+      if (/NIS/i.test(tbl.innerHTML)) continue;
+
+      var headTr = tbl.querySelector('thead tr');
+      if (headTr && !headTr.dataset.pphmTugasCol) {
+        headTr.dataset.pphmTugasCol = '1';
+        var th = document.createElement('th');
+        th.textContent = 'TUGAS LAPORAN';
+        headTr.appendChild(th);
+      }
+
+      var map = loadTugasMap();
+      var rows = tbl.querySelectorAll('tbody tr');
+      for (var r = 0; r < rows.length; r++) {
+        var tr = rows[r];
+        var tds = tr.querySelectorAll('td');
+        if (tds.length < 2) continue;
+        var nama = tds[0].textContent.trim();
+        if (!nama) continue;
+
+        if (map[nama] === undefined) saveTugas(nama, tds[1] ? tds[1].textContent.trim() : '');
+
+        var tdTugas = tr.querySelector('.pphm-td-tugas');
+        if (!tdTugas) {
+          tdTugas = document.createElement('td');
+          tdTugas.className = 'pphm-td-tugas';
+          tdTugas.style.cssText = 'cursor:pointer;color:#065f46;font-weight:600;';
+          tr.appendChild(tdTugas);
+          (function(nm, cell) {
+            cell.addEventListener('click', function() {
+              var cur = loadTugasMap()[nm] || '';
+              var val = prompt('Isi tugas laporan untuk ' + nm + ' (contoh: Ngaji Kitab Subuh, Sholat Duha):', cur);
+              if (val !== null) {
+                saveTugas(nm, val);
+                cell.textContent = val.trim() || '+ Atur Tugas';
+              }
+            });
+          })(nama, tdTugas);
+        }
+        tdTugas.textContent = loadTugasMap()[nama] || '+ Atur Tugas';
+      }
+    }
+  }
+
+  function renderPetugasBanner() {
+    var bodyTxt = document.body ? document.body.innerText : '';
+    var isPengurusLoggedIn = /logout|keluar/i.test(bodyTxt) && /pengurus\s*terpadu/i.test(bodyTxt);
+    var existing = document.getElementById('pphm-petugas-bar');
+
+    if (!isPengurusLoggedIn) {
+      if (existing) existing.remove();
+      return;
+    }
+
+    var active = getActivePetugas();
+    if (!active || !active.nama) {
+      var list = getAllPengurusList();
+      if (list.length > 0) setActivePetugas(list[0].nama, list[0].tugas);
+      active = getActivePetugas();
+    }
+
+    if (!existing) {
+      existing = document.createElement('div');
+      existing.id = 'pphm-petugas-bar';
+      existing.style.cssText = 'position:sticky;top:0;z-index:9999;background:#064e3b;color:#fff;padding:10px 14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;box-shadow:0 2px 8px rgba(0,0,0,0.2);font-size:13px;';
+      document.body.insertBefore(existing, document.body.firstChild);
+    }
+
+    var tugasArr = active && active.tugas ? active.tugas.split(',').map(function(s) { return s.trim(); }).filter(Boolean) : [];
+    var quickBtns = tugasArr.map(function(t) {
+      return '<button type="button" class="pphm-quick-tugas" data-tugas="' + t.replace(/"/g, '&quot;') + '" style="background:#10b981;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;">Isi: ' + t + '</button>';
+    }).join(' ');
+
+    existing.innerHTML =
+      '<div><strong>Pelapor Aktif: ' + (active ? active.nama : '-') + '</strong>' +
+      (active && active.tugas ? ' <span style="color:#a7f3d0;">• Tugas: ' + active.tugas + '</span>' : '') +
+      '</div>' +
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">' +
+      quickBtns +
+      '<button type="button" id="pphm-switch-petugas" style="background:#fef3c7;color:#92400e;border:none;border-radius:6px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer;">Ganti Nama</button>' +
+      '</div>';
+
+    var switchBtn = document.getElementById('pphm-switch-petugas');
+    if (switchBtn) {
+      switchBtn.onclick = function() {
+        var list = getAllPengurusList();
+        var daftar = list.map(function(p, idx) { return (idx + 1) + '. ' + p.nama + (p.tugas ? ' (' + p.tugas + ')' : ''); }).join('\n');
+        var pilih = prompt('Ketik nomor atau nama pengurus yang bertugas:\n' + daftar);
+        if (!pilih) return;
+        var idx = parseInt(pilih, 10) - 1;
+        if (!isNaN(idx) && list[idx]) {
+          setActivePetugas(list[idx].nama, list[idx].tugas);
+        } else {
+          var map = loadTugasMap();
+          addManualName(pilih.trim());
+          setActivePetugas(pilih.trim(), map[pilih.trim()] || '');
+        }
+        renderPetugasBanner();
+      };
+    }
+
+    var qBtns = existing.querySelectorAll('.pphm-quick-tugas');
+    for (var q = 0; q < qBtns.length; q++) {
+      qBtns[q].onclick = function() {
+        var target = this.getAttribute('data-tugas').toLowerCase();
+        var keywords = target.split(/\s+/).filter(function(w) { return w.length > 2 && w !== 'sholat' && w !== 'absen' && w !== 'ngaji' && w !== 'kitab'; });
+        if (keywords.length === 0) keywords = [target];
+        var selects = document.querySelectorAll('select');
+        for (var s = 0; s < selects.length; s++) {
+          for (var o = 0; o < selects[s].options.length; o++) {
+            var optTxt = selects[s].options[o].text.toLowerCase();
+            if (keywords.some(function(kw) { return optTxt.indexOf(kw) !== -1; })) {
+              selects[s].selectedIndex = o;
+              selects[s].dispatchEvent(new Event('change', { bubbles: true }));
+              break;
+            }
+          }
+        }
+      };
+    }
+  }
+
+  setInterval(function() {
+    enhanceLoginForm();
+    enhanceDaftarPengurusTab();
+    renderPetugasBanner();
+  }, 600);
+})();
+</script>
 </body>
 </html>
