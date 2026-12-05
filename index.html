@@ -2938,10 +2938,31 @@ renderPortal();
     #pphm-kop-btn, #pphm-sync-badge { display: none !important; }
     #pphm-auto-kop-print { display: flex !important; }
   }
+#pphm-kop-btn { display: none !important; }
 </style>
 
 <button id="pphm-kop-btn" type="button">🏛️ Kop, TTD & Lap. Keuangan</button>
-
+<script>
+  setInterval(function() {
+    var btn = document.getElementById('pphm-kop-btn');
+    if (!btn) return;
+    var hero = document.getElementById('pubHero');
+    var onPublic = hero && hero.offsetParent !== null;
+    var onLogin = false;
+    var gates = document.querySelectorAll('input[type="password"], [id*="login" i], [id*="auth" i], [id*="pin" i]');
+    for (var i = 0; i < gates.length; i++) {
+      if (gates[i].offsetParent !== null && gates[i].tagName !== 'BUTTON') {
+        onLogin = true;
+        break;
+      }
+    }
+    if (!onPublic && !onLogin) {
+      btn.style.setProperty('display', 'inline-flex', 'important');
+    } else {
+      btn.style.setProperty('display', 'none', 'important');
+    }
+  }, 400);
+</script>
 <div id="pphm-kop-modal">
   <div class="pphm-box">
     <div class="pphm-head">
