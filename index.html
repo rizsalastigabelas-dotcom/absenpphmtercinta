@@ -3916,8 +3916,15 @@ renderPortal();
   function getAllPengurusList() {
     var map = loadTugasMap();
     var names = [];
-    var tableNames = [];
 
+    function pushName(nm, tugasVal) {
+      var clean = String(nm || '').trim();
+      if (!clean || /^(\+|\-|nama|jabatan|aksi)$/i.test(clean)) return;
+      if (names.indexOf(clean) === -1) names.push(clean);
+      if (tugasVal && !map[clean]) map[clean] = String(tugasVal).trim();
+    }
+
+    // 1. Ambil dari tabel Daftar Pengurus jika sedang tampil di layar
     var tables = document.querySelectorAll('table');
     for (var t = 0; t < tables.length; t++) {
       var tbl = tables[t];
@@ -3926,14 +3933,29 @@ renderPortal();
         for (var r = 0; r < rows.length; r++) {
           var tds = rows[r].querySelectorAll('td');
           if (tds.length >= 2) {
-            var nmCell = tds[0].textContent.trim();
-            if (nmCell && tableNames.indexOf(nmCell) === -1) {
-              tableNames.push(nmCell);
-              if (map[nmCell] === undefined) map[nmCell] = tds[1].textContent.trim();
-            }
+            pushName(tds[0].textContent, tds[1].textContent);
           }
         }
       }
+    }
+
+    // 2. Ambil semua nama pengurus yang sudah tersimpan di CFG_KEY
+    Object.keys(map).forEach(function(nm) {
+      pushName(nm, map[nm]);
+    });
+
+    // 3. Pindai localStorage & memori aplikasi untuk array pengurus/staff
+    function scanArray(arr) {
+      if (!Array.isArray(arr)) return;
+      arr.forEach(function(item) {
+        if (item && typeof item === 'object') {
+          var nm = item.nama || item.name || item.namaPengurus;
+          var jb = item.tugas || item.jabatan || item.divisi || item.bidang;
+          if (nm && (jb || item.noHp || item.hp || item.wa)) {
+            pushName(nm, jb || '');
+          }
+        }
+      });
     }
 
     try {
@@ -3941,30 +3963,22 @@ renderPortal();
         var key = localStorage.key(i);
         if (!key || key === CFG_KEY || key === MANUAL_KEY || key === ACTIVE_KEY) continue;
         var raw = localStorage.getItem(key);
-        if (raw && /pengurus/i.test(raw) && (raw[0] === '{' || raw[0] === '[')) {
+        if (raw && (raw[0] === '{' || raw[0] === '[')) {
           var parsed = JSON.parse(raw);
-          var arr = Array.isArray(parsed) ? parsed : (parsed.pengurus || parsed.daftarPengurus || []);
-          if (Array.isArray(arr)) {
-            arr.forEach(function(item) {
-              if (item && typeof item === 'object' && item.nama) {
-                var nm = String(item.nama).trim();
-                if (nm && names.indexOf(nm) === -1) {
-                  names.push(nm);
-                  if (map[nm] === undefined) map[nm] = item.tugas || item.jabatan || '';
-                }
-              }
-            });
+          if (Array.isArray(parsed)) {
+            scanArray(parsed);
+          } else if (parsed && typeof parsed === 'object') {
+            for (var k in parsed) {
+              if (/pengurus|staff|ustadz|panitia|tim/i.test(k)) scanArray(parsed[k]);
+            }
           }
         }
       }
     } catch (e) {}
 
-    tableNames.forEach(function(nm) {
-      if (names.indexOf(nm) === -1) names.push(nm);
-    });
-
+    // 4. Gabungkan dengan nama manual
     loadManualList().forEach(function(nm) {
-      if (nm && names.indexOf(nm) === -1) names.push(nm);
+      pushName(nm, map[nm] || '');
     });
 
     return names.map(function(nm) {
@@ -3972,6 +3986,7 @@ renderPortal();
     });
   }
 
+  // Stem nama pelapor ke kolom Petugas/Imam/Pelapor agar terbaca di Riwayat & Laporan Kiyai
   function stampReporter(obj, activeName) {
     if (!obj || typeof obj !== 'object' || !activeName) return false;
     var changed = false;
@@ -3982,30 +3997,38 @@ renderPortal();
       return changed;
     }
 
-    var reporterKeys = ['pelapor', 'petugas', 'pengurus', 'oleh', 'dicatatOleh', 'namaPetugas', 'createdBy'];
+    var reporterKeys = ['pelapor', 'petugas', 'imam', 'guru', 'pengurus', 'oleh', 'dicatatOleh', 'namaPetugas', 'createdBy', 'pencatat', 'pj'];
     for (var k in obj) {
       if (!Object.prototype.hasOwnProperty.call(obj, k)) continue;
       var val = obj[k];
-      if (typeof val === 'string' && /pengurus\s*terpadu/i.test(val.trim())) {
-        obj[k] = activeName;
-        changed = true;
-      } else if (reporterKeys.indexOf(k) !== -1 && (!val || /pengurus/i.test(String(val)))) {
-        obj[k] = activeName;
-        changed = true;
+      if (typeof val === 'string') {
+        var trimmed = val.trim();
+        if (/pengurus\s*terpadu/i.test(trimmed)) {
+          obj[k] = activeName;
+          changed = true;
+        } else if (reporterKeys.indexOf(k) !== -1) {
+          if (!trimmed || trimmed === '-' || /^none$/i.test(trimmed)) {
+            obj[k] = 'Pelapor: ' + activeName;
+            changed = true;
+          } else if (trimmed.indexOf(activeName) === -1 && (k === 'petugas' || k === 'imam' || k === 'pelapor')) {
+            obj[k] = trimmed + ' (Pelapor: ' + activeName + ')';
+            changed = true;
+          }
+        }
       } else if (val && typeof val === 'object') {
         if (stampReporter(val, activeName)) changed = true;
       }
     }
 
-    if ((obj.nis || obj.santri || obj.kegiatan || obj.status) && (obj.tanggal || obj.waktu || obj.id) && !obj.pelapor) {
+    if ((obj.nis || obj.santri || obj.kegiatan || obj.status || obj.sesi) && (obj.tanggal || obj.waktu || obj.id) && !obj.pelapor) {
       obj.pelapor = activeName;
       changed = true;
     }
     return changed;
   }
 
-  if (!window.__pphmPetugasHookedV2) {
-    window.__pphmPetugasHookedV2 = true;
+  if (!window.__pphmPetugasHookedV3) {
+    window.__pphmPetugasHookedV3 = true;
     var origSetItem = Storage.prototype.setItem;
     var inHook = false;
     Storage.prototype.setItem = function(key, val) {
@@ -4049,7 +4072,7 @@ renderPortal();
       var formBox = passEl.closest('form, div[class*="modal"], div[class*="card"], div[class*="login"]') || passEl.parentElement.parentElement;
       if (!formBox || formBox.querySelector('#pphm-login-petugas-wrap')) continue;
 
-      var roleSelect = formBox.querySelector('select');
+      var userInput = formBox.querySelector('input[type="text"], input:not([type])');
       var wrap = document.createElement('div');
       wrap.id = 'pphm-login-petugas-wrap';
       wrap.style.cssText = 'margin:10px 0;padding:10px;border-radius:10px;background:#ecfdf5;border:1px solid #6ee7b7;';
@@ -4115,14 +4138,15 @@ renderPortal();
       passEl.parentElement.insertAdjacentElement('afterend', wrap);
 
       function syncVisibility() {
-        if (!roleSelect) {
+        if (!userInput) {
           wrap.style.display = 'block';
           return;
         }
-        var txt = (roleSelect.options[roleSelect.selectedIndex] ? roleSelect.options[roleSelect.selectedIndex].text : roleSelect.value) || '';
-        wrap.style.display = /pengurus/i.test(txt) ? 'block' : 'none';
+        var uVal = (userInput.value || '').trim().toLowerCase();
+        var isAdminUser = /^(kiyai|kyai|nyai|superadmin|admin)$/i.test(uVal);
+        wrap.style.display = isAdminUser ? 'none' : 'block';
       }
-      if (roleSelect) roleSelect.addEventListener('change', syncVisibility);
+      if (userInput) userInput.addEventListener('input', syncVisibility);
       syncVisibility();
 
       var btns = formBox.querySelectorAll('button');
@@ -4151,6 +4175,22 @@ renderPortal();
       var tbl = tables[t];
       if (!/JABATAN|DIVISI|TUGAS/i.test(tbl.innerHTML) || !/NAMA/i.test(tbl.innerHTML)) continue;
       if (/NIS/i.test(tbl.innerHTML)) continue;
+
+      var cardBox = tbl.closest('div[class*="card"], section, form') || tbl.parentElement.parentElement;
+      if (cardBox && !cardBox.dataset.pphmAddPengurusHooked) {
+        cardBox.dataset.pphmAddPengurusHooked = '1';
+        var addBtns = cardBox.querySelectorAll('button');
+        for (var b = 0; b < addBtns.length; b++) {
+          if (/tambah/i.test(addBtns[b].textContent)) {
+            addBtns[b].addEventListener('click', function() {
+              var inps = cardBox.querySelectorAll('input[type="text"], input:not([type])');
+              var nm = inps[0] ? inps[0].value.trim() : '';
+              var jb = inps[1] ? inps[1].value.trim() : '';
+              if (nm) saveTugas(nm, jb);
+            }, true);
+          }
+        }
+      }
 
       var headTr = tbl.querySelector('thead tr');
       if (headTr && !headTr.dataset.pphmTugasCol) {
