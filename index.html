@@ -4598,5 +4598,581 @@ renderPortal();
   setInterval(enhancePelanggaranPage, 700);
 })();
 </script>
+<script>
+(function () {
+  const safeEsc = typeof esc === 'function'
+    ? esc
+    : (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+
+  const safeRp = typeof rp === 'function'
+    ? rp
+    : (n => 'Rp ' + Number(n || 0).toLocaleString('id-ID'));
+
+  let _editJadwalIdx = -1;
+  let _editPgId = null;
+  let _editTarifId = null;
+  let _cloudSyncTimer = null;
+
+  function ensureDynamicDefaults() {
+    if (typeof db !== 'object' || !db) return;
+    if (!db.config) db.config = {};
+    if (!Array.isArray(db.accounts)) db.accounts = [];
+    if (!Array.isArray(db.jadwal119)) db.jadwal119 = [];
+    if (!Array.isArray(db.pengumuman)) db.pengumuman = [];
+    if (!Array.isArray(db.tarif)) db.tarif = [];
+
+    if (!db.accounts.some(a => a.role === 'bendahara')) {
+      db.accounts.push({
+        id: 'acc5',
+        role: 'bendahara',
+        label: 'Bendahara Pondok',
+        name: db.config.bendaharaName || 'Bendahara Pondok',
+        user: 'bendahara',
+        pass: 'pphm2026'
+      });
+      if (typeof _origSaveState === 'function') _origSaveState();
+    }
+  }
+
+  function autoPushCloudSilently() {
+    if (!db || !db.config || !db.config.gsUrl) return;
+    clearTimeout(_cloudSyncTimer);
+    _cloudSyncTimer = setTimeout(() => {
+      fetch(db.config.gsUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        body: JSON.stringify(db)
+      }).catch(() => {});
+    }, 800);
+  }
+
+  const _origSaveState = window.saveState;
+  window.saveState = function () {
+    if (typeof _origSaveState === 'function') _origSaveState();
+    autoPushCloudSilently();
+  };
+
+  function refreshPortalViews() {
+    const pubPg = document.getElementById('pubPengumumanList');
+    if (pubPg) {
+      pubPg.innerHTML = db.pengumuman.length
+        ? db.pengumuman.map(p => `
+            <div style="padding:10px 0; border-bottom:1px solid var(--slate-200);">
+              <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                <strong>${safeEsc(p.judul)}</strong>
+                <div><span class="badge badge-green">${safeEsc(p.kat || 'Umum')}</span> <small style="color:var(--slate-500);">${safeEsc(p.tgl || '')}</small></div>
+              </div>
+              <p style="font-size:0.88rem; color:var(--slate-700);">${safeEsc(p.isi)}</p>
+            </div>
+          `).join('')
+        : '<p style="color:var(--slate-500);">Belum ada pengumuman.</p>';
+    }
+
+    const pubJ19 = document.getElementById('pubJadwal19Body');
+    if (pubJ19) {
+      pubJ19.innerHTML = db.jadwal119.length
+        ? db.jadwal119.map(j => `
+            <tr>
+              <td><strong>${safeEsc(j.jam)}</strong></td>
+              <td>${safeEsc(j.keg)}</td>
+              <td><span class="badge badge-blue">${safeEsc(j.ket || '-')}</span></td>
+            </tr>
+          `).join('')
+        : '<tr><td colspan="3" style="color:var(--slate-500);">Belum ada jadwal kegiatan.</td></tr>';
+    }
+  }
+
+  function refreshTarifSelects() {
+    const sel = document.getElementById('bayarItemSelect');
+    if (sel) {
+      sel.innerHTML = db.tarif.map(t =>
+        `<option value="${safeEsc(t.id)}" data-nom="${Number(t.nominal || 0)}">${safeEsc(t.nama)} (${safeEsc(t.jenis)}) - ${safeRp(t.nominal)}</option>`
+      ).join('');
+      if (typeof onTarifSelectChange === 'function') onTarifSelectChange();
+    }
+  }
+
+  // --- PANEL 1: KELOLA JADWAL 19 KEGIATAN (TAMBAH, UBAH, HAPUS) ---
+  function renderAdminJadwalPanel() {
+    const anchor = document.getElementById('formAddJumat') || document.getElementById('cfgPondokName');
+    if (!anchor) return;
+    const hostCard = anchor.closest('.card') || anchor.parentElement;
+    if (!hostCard || !hostCard.parentElement) return;
+
+    let panel = document.getElementById('pphmDynamicJadwalCard');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'pphmDynamicJadwalCard';
+      panel.className = 'card';
+      panel.style.marginTop = '16px';
+      hostCard.parentElement.insertBefore(panel, hostCard.nextSibling);
+    }
+
+    const editItem = _editJadwalIdx >= 0 ? db.jadwal119[_editJadwalIdx] : null;
+    panel.innerHTML = `
+      <div class="card-header"><h3>Kelola Jadwal 19 Kegiatan Harian (Tambah, Ubah &amp; Hapus)</h3></div>
+      <div class="card-body">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:12px;">
+          <div class="form-group" style="margin:0;">
+            <label>Jam (Contoh: 03.30)</label>
+            <input type="text" id="dynJadwalJam" placeholder="03.30" value="${editItem ? safeEsc(editItem.jam) : ''}">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>Nama Kegiatan</label>
+            <input type="text" id="dynJadwalKeg" placeholder="Sholat Subuh Berjamaah" value="${editItem ? safeEsc(editItem.keg) : ''}">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>Keterangan / Pos</label>
+            <input type="text" id="dynJadwalKet" placeholder="Seluruh santri / Pos 1" value="${editItem ? safeEsc(editItem.ket) : ''}">
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="window._pphmSaveJadwal()">
+            ${editItem ? 'Simpan Perubahan Jadwal' : '+ Tambah Jadwal Baru'}
+          </button>
+          ${editItem ? '<button type="button" class="btn btn-outline btn-sm" onclick="window._pphmCancelEditJadwal()">Batal Ubah</button>' : ''}
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Jam</th><th>Kegiatan</th><th>Keterangan</th><th>Aksi</th></tr>
+            </thead>
+            <tbody>
+              ${db.jadwal119.map((j, idx) => `
+                <tr>
+                  <td><strong>${safeEsc(j.jam)}</strong></td>
+                  <td>${safeEsc(j.keg)}</td>
+                  <td>${safeEsc(j.ket || '-')}</td>
+                  <td style="white-space:nowrap;">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="window._pphmEditJadwal(${idx})">Ubah</button>
+                    <button type="button" class="btn btn-danger btn-sm" onclick="window._pphmDelJadwal(${idx})">Hapus</button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  window._pphmSaveJadwal = function () {
+    const jam = (document.getElementById('dynJadwalJam')?.value || '').trim();
+    const keg = (document.getElementById('dynJadwalKeg')?.value || '').trim();
+    const ket = (document.getElementById('dynJadwalKet')?.value || '').trim() || 'Seluruh santri';
+    if (!jam || !keg) return toast('Isi jam dan nama kegiatan terlebih dahulu.');
+
+    if (_editJadwalIdx >= 0 && db.jadwal119[_editJadwalIdx]) {
+      db.jadwal119[_editJadwalIdx] = { jam, keg, ket };
+      _editJadwalIdx = -1;
+      toast('Jadwal kegiatan diperbarui & disinkronkan.');
+    } else {
+      db.jadwal119.push({ jam, keg, ket });
+      toast('Jadwal kegiatan ditambahkan & disinkronkan.');
+    }
+    saveState();
+    refreshPortalViews();
+    renderAdminJadwalPanel();
+  };
+
+  window._pphmEditJadwal = function (idx) {
+    _editJadwalIdx = idx;
+    renderAdminJadwalPanel();
+    document.getElementById('dynJadwalJam')?.focus();
+  };
+
+  window._pphmCancelEditJadwal = function () {
+    _editJadwalIdx = -1;
+    renderAdminJadwalPanel();
+  };
+
+  window._pphmDelJadwal = function (idx) {
+    const item = db.jadwal119[idx];
+    if (!item) return;
+    if (!confirm('Hapus jadwal "' + item.keg + '" (' + item.jam + ')?')) return;
+    db.jadwal119.splice(idx, 1);
+    if (_editJadwalIdx === idx) _editJadwalIdx = -1;
+    saveState();
+    refreshPortalViews();
+    renderAdminJadwalPanel();
+    toast('Jadwal kegiatan dihapus & disinkronkan.');
+  };
+
+  // --- PANEL 2: KELOLA PENGUMUMAN (UBAH & HAPUS) ---
+  function renderAdminPengumumanPanel() {
+    const formPg = document.getElementById('formAddPengumuman');
+    if (!formPg) return;
+    const hostCard = formPg.closest('.card') || formPg.parentElement;
+    if (!hostCard || !hostCard.parentElement) return;
+
+    let panel = document.getElementById('pphmDynamicPgCard');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'pphmDynamicPgCard';
+      panel.className = 'card';
+      panel.style.marginTop = '16px';
+      hostCard.parentElement.insertBefore(panel, hostCard.nextSibling);
+    }
+
+    const editPg = _editPgId ? db.pengumuman.find(x => x.id === _editPgId) : null;
+    panel.innerHTML = `
+      <div class="card-header"><h3>Daftar Pengumuman Pondok (Ubah &amp; Hapus)</h3></div>
+      <div class="card-body">
+        ${editPg ? `
+          <div style="background:var(--slate-50, #f8fafc); padding:12px; border-radius:8px; margin-bottom:14px; border:1px solid var(--slate-200);">
+            <strong style="display:block; margin-bottom:8px;">Ubah Pengumuman Terpilih</strong>
+            <div class="form-group">
+              <label>Judul Pengumuman</label>
+              <input type="text" id="dynPgJudul" value="${safeEsc(editPg.judul)}">
+            </div>
+            <div class="form-group">
+              <label>Kategori</label>
+              <input type="text" id="dynPgKat" value="${safeEsc(editPg.kat || 'Pengumuman Umum')}">
+            </div>
+            <div class="form-group">
+              <label>Isi Pengumuman</label>
+              <textarea id="dynPgIsi" rows="3">${safeEsc(editPg.isi)}</textarea>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="window._pphmSavePg()">Simpan Perubahan</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="window._pphmCancelEditPg()">Batal</button>
+            </div>
+          </div>
+        ` : ''}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Judul &amp; Isi</th><th>Kategori</th><th>Aksi</th></tr>
+            </thead>
+            <tbody>
+              ${db.pengumuman.length ? db.pengumuman.map(p => `
+                <tr>
+                  <td>
+                    <strong>${safeEsc(p.judul)}</strong><br>
+                    <small style="color:var(--slate-600);">${safeEsc(p.isi)}</small>
+                  </td>
+                  <td><span class="badge badge-green">${safeEsc(p.kat || 'Umum')}</span></td>
+                  <td style="white-space:nowrap;">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="window._pphmEditPg('${safeEsc(p.id)}')">Ubah</button>
+                    <button type="button" class="btn btn-danger btn-sm" onclick="window._pphmDelPg('${safeEsc(p.id)}')">Hapus</button>
+                  </td>
+                </tr>
+              `).join('') : '<tr><td colspan="3" style="color:var(--slate-500);">Belum ada pengumuman.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  window._pphmEditPg = function (id) {
+    _editPgId = id;
+    renderAdminPengumumanPanel();
+  };
+
+  window._pphmCancelEditPg = function () {
+    _editPgId = null;
+    renderAdminPengumumanPanel();
+  };
+
+  window._pphmSavePg = function () {
+    const item = db.pengumuman.find(x => x.id === _editPgId);
+    if (!item) return;
+    const judul = (document.getElementById('dynPgJudul')?.value || '').trim();
+    const kat = (document.getElementById('dynPgKat')?.value || '').trim() || 'Pengumuman Umum';
+    const isi = (document.getElementById('dynPgIsi')?.value || '').trim();
+    if (!judul || !isi) return toast('Judul dan isi pengumuman tidak boleh kosong.');
+
+    item.judul = judul;
+    item.kat = kat;
+    item.isi = isi;
+    _editPgId = null;
+    saveState();
+    refreshPortalViews();
+    renderAdminPengumumanPanel();
+    toast('Pengumuman diperbarui & disinkronkan.');
+  };
+
+  window._pphmDelPg = function (id) {
+    const idx = db.pengumuman.findIndex(x => x.id === id);
+    if (idx < 0) return;
+    if (!confirm('Hapus pengumuman "' + db.pengumuman[idx].judul + '"?')) return;
+    db.pengumuman.splice(idx, 1);
+    if (_editPgId === id) _editPgId = null;
+    saveState();
+    refreshPortalViews();
+    renderAdminPengumumanPanel();
+    toast('Pengumuman dihapus & disinkronkan.');
+  };
+
+  // --- PANEL 3: KELOLA DAFTAR IURAN / TARIF (TAMBAH, UBAH, HAPUS) ---
+  function buildTarifPanelHTML(prefix) {
+    const editTf = _editTarifId ? db.tarif.find(x => x.id === _editTarifId) : null;
+    return `
+      <div class="card-header"><h3>Kelola Daftar Iuran &amp; Tarif Pondok (Tambah, Ubah &amp; Hapus)</h3></div>
+      <div class="card-body">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:12px;">
+          <div class="form-group" style="margin:0;">
+            <label>Nama Iuran / Tagihan</label>
+            <input type="text" id="${prefix}_tfNama" placeholder="Syahriah Bulanan" value="${editTf ? safeEsc(editTf.nama) : ''}">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>Jenis Tagihan</label>
+            <select id="${prefix}_tfJenis">
+              <option value="Bulanan" ${editTf && editTf.jenis === 'Bulanan' ? 'selected' : ''}>Bulanan</option>
+              <option value="Insidental" ${editTf && editTf.jenis === 'Insidental' ? 'selected' : ''}>Insidental</option>
+              <option value="Tahunan" ${editTf && editTf.jenis === 'Tahunan' ? 'selected' : ''}>Tahunan</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>Nominal (Rp)</label>
+            <input type="number" id="${prefix}_tfNom" placeholder="100000" value="${editTf ? Number(editTf.nominal || 0) : ''}">
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="window._pphmSaveTarif('${prefix}')">
+            ${editTf ? 'Simpan Perubahan Tarif' : '+ Tambah Tarif Baru'}
+          </button>
+          ${editTf ? '<button type="button" class="btn btn-outline btn-sm" onclick="window._pphmCancelEditTarif()">Batal Ubah</button>' : ''}
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Nama Iuran</th><th>Jenis</th><th>Nominal</th><th>Aksi</th></tr>
+            </thead>
+            <tbody>
+              ${db.tarif.length ? db.tarif.map(t => `
+                <tr>
+                  <td><strong>${safeEsc(t.nama)}</strong></td>
+                  <td><span class="badge badge-blue">${safeEsc(t.jenis)}</span></td>
+                  <td><strong>${safeRp(t.nominal)}</strong></td>
+                  <td style="white-space:nowrap;">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="window._pphmEditTarif('${safeEsc(t.id)}')">Ubah</button>
+                    <button type="button" class="btn btn-danger btn-sm" onclick="window._pphmDelTarif('${safeEsc(t.id)}')">Hapus</button>
+                  </td>
+                </tr>
+              `).join('') : '<tr><td colspan="4" style="color:var(--slate-500);">Belum ada daftar tarif.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAdminTarifPanels() {
+    // 1) Di bawah formAddTarif (Master Data)
+    const formTf = document.getElementById('formAddTarif');
+    if (formTf && formTf.closest('.card')) {
+      const host = formTf.closest('.card');
+      let p1 = document.getElementById('pphmDynamicTarifMaster');
+      if (!p1) {
+        p1 = document.createElement('div');
+        p1.id = 'pphmDynamicTarifMaster';
+        p1.className = 'card';
+        p1.style.marginTop = '16px';
+        host.parentElement.insertBefore(p1, host.nextSibling);
+      }
+      p1.innerHTML = buildTarifPanelHTML('m');
+    }
+
+    // 2) Di menu Keuangan agar Bendahara bisa kelola langsung tanpa perlu buka Master Data
+    const bayarSel = document.getElementById('bayarItemSelect');
+    if (bayarSel && bayarSel.closest('.card')) {
+      const hostKeu = bayarSel.closest('.card');
+      let p2 = document.getElementById('pphmDynamicTarifKeuangan');
+      if (!p2) {
+        p2 = document.createElement('div');
+        p2.id = 'pphmDynamicTarifKeuangan';
+        p2.className = 'card';
+        p2.style.marginTop = '16px';
+        hostKeu.parentElement.insertBefore(p2, hostKeu.nextSibling);
+      }
+      p2.innerHTML = buildTarifPanelHTML('k');
+    }
+  }
+
+  window._pphmSaveTarif = function (prefix) {
+    const nama = (document.getElementById(prefix + '_tfNama')?.value || '').trim();
+    const jenis = document.getElementById(prefix + '_tfJenis')?.value || 'Bulanan';
+    const nominal = Number(document.getElementById(prefix + '_tfNom')?.value || 0);
+    if (!nama || nominal <= 0) return toast('Isi nama iuran dan nominal yang valid.');
+
+    if (_editTarifId) {
+      const item = db.tarif.find(x => x.id === _editTarifId);
+      if (item) {
+        item.nama = nama;
+        item.jenis = jenis;
+        item.nominal = nominal;
+      }
+      _editTarifId = null;
+      toast('Tarif iuran diperbarui & disinkronkan.');
+    } else {
+      db.tarif.push({
+        id: 'tf_' + Date.now(),
+        nama,
+        jenis,
+        nominal
+      });
+      toast('Tarif iuran baru ditambahkan & disinkronkan.');
+    }
+    saveState();
+    refreshTarifSelects();
+    renderAdminTarifPanels();
+  };
+
+  window._pphmEditTarif = function (id) {
+    _editTarifId = id;
+    renderAdminTarifPanels();
+  };
+
+  window._pphmCancelEditTarif = function () {
+    _editTarifId = null;
+    renderAdminTarifPanels();
+  };
+
+  window._pphmDelTarif = function (id) {
+    const idx = db.tarif.findIndex(x => x.id === id);
+    if (idx < 0) return;
+    if (!confirm('Hapus jenis iuran "' + db.tarif[idx].nama + '"?')) return;
+    db.tarif.splice(idx, 1);
+    if (_editTarifId === id) _editTarifId = null;
+    saveState();
+    refreshTarifSelects();
+    renderAdminTarifPanels();
+    toast('Tarif iuran dihapus & disinkronkan.');
+  };
+
+  // --- PEMISAHAN HAK AKSES (SUPER ADMIN, BENDAHARA, PENGURUS) ---
+  function applyRolePermissions() {
+    if (typeof currentUser === 'undefined' || !currentUser) return;
+    const role = currentUser.role;
+    const isSuper = role === 'superadmin';
+    const isBendahara = role === 'bendahara';
+
+    const superGroup = document.getElementById('superAdminMenuGroup');
+    if (superGroup) {
+      // Super Admin & Bendahara boleh melihat grup menu lanjutan, lalu tombol non-keuangan disembunyikan khusus Bendahara
+      superGroup.classList.toggle('hidden', !(isSuper || isBendahara));
+    }
+
+    document.querySelectorAll('[onclick*="goAdminPage"]').forEach(btn => {
+      const act = btn.getAttribute('onclick') || '';
+      if (isSuper) {
+        btn.classList.remove('hidden');
+      } else if (isBendahara) {
+        // Bendahara: akses keuangan & operasional dasar, terkunci dari syscloud & portalcfg
+        const blocked = act.includes('syscloud') || act.includes('portalcfg');
+        btn.classList.toggle('hidden', blocked);
+      } else {
+        // Pengurus: terkunci dari keuangan, syscloud, & portalcfg
+        const blocked = act.includes('keuangan') || act.includes('syscloud') || act.includes('portalcfg');
+        btn.classList.toggle('hidden', blocked);
+      }
+    });
+
+    const roleBadge = document.getElementById('loggedRoleBadge');
+    if (roleBadge) {
+      roleBadge.textContent = isSuper
+        ? 'Super Admin (Akses Penuh)'
+        : isBendahara
+          ? 'Bendahara (Akses Keuangan)'
+          : 'Pengurus (Akses Operasional)';
+    }
+  }
+
+  const _origEnterAdmin = window.enterAdminDashboard;
+  window.enterAdminDashboard = function () {
+    ensureDynamicDefaults();
+    if (typeof _origEnterAdmin === 'function') _origEnterAdmin();
+    applyRolePermissions();
+    refreshAllDynamicViews();
+  };
+
+  const _origGoAdminPage = window.goAdminPage;
+  window.goAdminPage = function (page) {
+    if (typeof currentUser !== 'undefined' && currentUser) {
+      const role = currentUser.role;
+      if (role !== 'superadmin' && (page === 'syscloud' || page === 'portalcfg')) {
+        return toast('Akses ditolak: menu ini khusus Kiyai / Super Admin.');
+      }
+      if (role === 'pengurus' && page === 'keuangan') {
+        return toast('Akses ditolak: modul Keuangan khusus Bendahara & Super Admin.');
+      }
+    }
+    if (typeof _origGoAdminPage === 'function') _origGoAdminPage(page);
+    refreshAllDynamicViews();
+  };
+
+  window.renderSysCloudPage = function () {
+    ensureDynamicDefaults();
+    const kEl = document.getElementById('cfgKiyaiName');
+    const uEl = document.getElementById('cfgGsUrl');
+    const tb = document.getElementById('accountsTableBody');
+    if (kEl) kEl.value = db.config.kiyaiName || '';
+    if (uEl) uEl.value = db.config.gsUrl || '';
+    if (tb) {
+      tb.innerHTML = db.accounts.map(a => {
+        const badgeCls = a.role === 'superadmin'
+          ? 'badge-purple'
+          : a.role === 'bendahara'
+            ? 'badge-green'
+            : 'badge-blue';
+        return `
+          <tr>
+            <td><span class="badge ${badgeCls}" style="padding:4px 8px;">${safeEsc(a.label)}</span></td>
+            <td><strong>${safeEsc(a.name)}</strong></td>
+            <td><input type="text" id="accu_${safeEsc(a.id)}" value="${safeEsc(a.user)}" style="padding:4px 8px;"></td>
+            <td><input type="text" id="accp_${safeEsc(a.id)}" placeholder="Isi jika ubah password" style="padding:4px 8px;"></td>
+            <td><button class="btn btn-primary btn-sm" onclick="updateAccount('${safeEsc(a.id)}')">Simpan</button></td>
+          </tr>
+        `;
+      }).join('');
+    }
+  };
+
+  window.syncPullGoogleSheets = async function () {
+    if (!db.config.gsUrl) return toast('Isi URL Web App Google Sheets terlebih dahulu.');
+    try {
+      const res = await fetch(db.config.gsUrl);
+      const data = await res.json();
+      if (data && data.santri) {
+        db = data;
+        ensureDynamicDefaults();
+        if (typeof _origSaveState === 'function') _origSaveState();
+        renderSysCloudPage();
+        refreshAllDynamicViews();
+        toast('Data berhasil ditarik dari Cloud & diperbarui!');
+      } else {
+        toast('Cloud masih kosong.');
+      }
+    } catch (e) {
+      toast('Gagal menghubungi Google Sheets: ' + e.message);
+    }
+  };
+
+  function refreshAllDynamicViews() {
+    ensureDynamicDefaults();
+    refreshPortalViews();
+    refreshTarifSelects();
+    renderAdminJadwalPanel();
+    renderAdminPengumumanPanel();
+    renderAdminTarifPanels();
+  }
+
+  // Dengarkan submit form bawaan agar daftar kelola langsung ikut segar
+  document.addEventListener('submit', function (e) {
+    if (e.target && (e.target.id === 'formAddPengumuman' || e.target.id === 'formAddTarif')) {
+      setTimeout(refreshAllDynamicViews, 80);
+    }
+  });
+
+  // Jalankan saat halaman selesai dimuat
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', refreshAllDynamicViews);
+  } else {
+    refreshAllDynamicViews();
+  }
+})();
+</script>
 </body>
 </html>
