@@ -6512,5 +6512,439 @@ renderPortal();
   }
 })();
 </script>
+<script>
+(function () {
+  const KOP_STORE_KEY = 'pphm_kop_assets_v1';
+
+  function loadKopStore() {
+    try {
+      const raw = localStorage.getItem(KOP_STORE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveKopStore(data) {
+    try {
+      localStorage.setItem(KOP_STORE_KEY, JSON.stringify(data));
+    } catch (e) {
+      console.warn('Gagal menyimpan ke localStorage:', e);
+    }
+    syncKopStoreToDb(data);
+  }
+
+  // Salin data ke seluruh kemungkinan properti di db.kop & db.config agar fungsi cetak/PDF bawaan terbaca
+  function syncKopStoreToDb(data) {
+    if (typeof db !== 'object' || !db) return;
+    if (!db.kop || typeof db.kop !== 'object') db.kop = {};
+    if (!db.config || typeof db.config !== 'object') db.config = {};
+
+    const d = data || loadKopStore();
+    if (d.yayasan) { db.kop.yayasan = d.yayasan; db.config.yayasan = d.yayasan; }
+    if (d.pondok) { db.kop.pondok = d.pondok; db.kop.namaPondok = d.pondok; db.config.pondokName = d.pondok; }
+    if (d.alamat) { db.kop.alamat = d.alamat; db.config.alamat = d.alamat; }
+    if (d.kontak) { db.kop.kontak = d.kontak; db.config.kontak = d.kontak; }
+    if (d.jabatanKiyai) { db.kop.jabatanKiyai = d.jabatanKiyai; db.config.jabatanKiyai = d.jabatanKiyai; }
+    if (d.namaKiyai) { db.kop.namaKiyai = d.namaKiyai; db.config.kiyaiName = d.namaKiyai; }
+    if (d.jabatanBendahara) { db.kop.jabatanBendahara = d.jabatanBendahara; db.config.jabatanBendahara = d.jabatanBendahara; }
+    if (d.namaBendahara) { db.kop.namaBendahara = d.namaBendahara; db.config.bendaharaName = d.namaBendahara; }
+
+    if (d.logo) {
+      db.kop.logo = d.logo;
+      db.kop.logoUrl = d.logo;
+      db.config.logo = d.logo;
+      db.config.logoPondok = d.logo;
+    }
+    if (d.ttdKiyai) {
+      db.kop.ttdKiyai = d.ttdKiyai;
+      db.kop.ttdPengasuh = d.ttdKiyai;
+      db.config.ttdKiyai = d.ttdKiyai;
+    }
+    if (d.stempelKiyai) {
+      db.kop.stempelKiyai = d.stempelKiyai;
+      db.kop.stempelPesantren = d.stempelKiyai;
+      db.kop.stempel = d.stempelKiyai;
+      db.config.stempelPesantren = d.stempelKiyai;
+      db.config.stempelKiyai = d.stempelKiyai;
+    }
+    if (d.ttdBendahara) {
+      db.kop.ttdBendahara = d.ttdBendahara;
+      db.config.ttdBendahara = d.ttdBendahara;
+    }
+    if (d.stempelBendahara) {
+      db.kop.stempelBendahara = d.stempelBendahara;
+      db.kop.stempelKeuangan = d.stempelBendahara;
+      db.config.stempelBendahara = d.stempelBendahara;
+      db.config.stempelKeuangan = d.stempelBendahara;
+    }
+  }
+
+  // Kompres gambar jadi kecil (< 25 KB) + otomatis buat latar putih transparan untuk TTD & Stempel
+  function compressAndCleanImage(file, options) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = function (ev) {
+        const img = new Image();
+        img.onload = function () {
+          const maxDim = options.maxDim || 240;
+          let w = img.width || maxDim;
+          let h = img.height || maxDim;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, w);
+          canvas.height = Math.max(1, h);
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+
+          if (options.makeTransparent) {
+            try {
+              const imgData = ctx.getImageData(0, 0, w, h);
+              const px = imgData.data;
+              for (let i = 0; i < px.length; i += 4) {
+                const r = px[i], g = px[i + 1], b = px[i + 2];
+                // Piksel kertas putih/abu terang diubah menjadi transparan
+                if (r > 210 && g > 210 && b > 210) {
+                  px[i + 3] = 0;
+                } else if (r > 185 && g > 185 && b > 185) {
+                  px[i + 3] = Math.round(px[i + 3] * 0.35);
+                }
+              }
+              ctx.putImageData(imgData, 0, 0);
+            } catch (e) {}
+          }
+
+          const dataUrl = canvas.toDataURL('image/png');
+          resolve(dataUrl);
+        };
+        img.onerror = reject;
+        img.src = ev.target.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function findKopSectionContainer() {
+    const headings = document.querySelectorAll('h1, h2, h3, h4, .card-header, div');
+    for (let i = 0; i < headings.length; i++) {
+      const txt = (headings[i].textContent || '').trim();
+      if (/^Kop Surat Resmi Pesantren/i.test(txt)) {
+        return headings[i].closest('.card') || headings[i].parentElement;
+      }
+    }
+    return null;
+  }
+
+  function detectFileSlot(inputEl) {
+    const hint = (
+      (inputEl.id || '') + ' ' +
+      (inputEl.name || '') + ' ' +
+      (inputEl.closest('.form-group')?.textContent || '') + ' ' +
+      (inputEl.previousElementSibling?.textContent || '')
+    ).toLowerCase();
+
+    if (/logo/.test(hint)) return 'logo';
+    if (/ttd.*kiyai|ttd.*pengasuh/.test(hint)) return 'ttdKiyai';
+    if (/stempel.*pesantren|stempel.*kiyai|stempel.*pengasuh/.test(hint)) return 'stempelKiyai';
+    if (/ttd.*bendahara|ttd.*keuangan/.test(hint)) return 'ttdBendahara';
+    if (/stempel.*bendahara|stempel.*keuangan|stempel.*pondok/.test(hint)) return 'stempelBendahara';
+    return null;
+  }
+
+  function detectTextSlot(inputEl) {
+    const hint = (
+      (inputEl.id || '') + ' ' +
+      (inputEl.name || '') + ' ' +
+      (inputEl.closest('.form-group')?.querySelector('label')?.textContent || '') + ' ' +
+      (inputEl.previousElementSibling?.textContent || '')
+    ).toLowerCase();
+
+    if (/yayasan/.test(hint)) return 'yayasan';
+    if (/nama pondok/.test(hint)) return 'pondok';
+    if (/alamat/.test(hint)) return 'alamat';
+    if (/kontak|website|email/.test(hint)) return 'kontak';
+    if (/jabatan penanda/.test(hint)) return 'jabatanKiyai';
+    if (/nama terang kiyai|nama terang pengasuh/.test(hint)) return 'namaKiyai';
+    if (/jabatan bagian keuangan/.test(hint)) return 'jabatanBendahara';
+    if (/nama terang bendahara/.test(hint)) return 'namaBendahara';
+    return null;
+  }
+
+  function updateFieldPreviewUI(inputEl, slotKey, dataUrl) {
+    if (!inputEl || !dataUrl) return;
+    const group = inputEl.closest('.form-group') || inputEl.parentElement;
+    if (!group) return;
+
+    // Ubah teks "Belum ada logo diunggah" atau status kosong di bawah input
+    group.querySelectorAll('small, span, p, div').forEach(el => {
+      if (el.children.length === 0 && /belum ada|kosong|tidak ada/i.test(el.textContent || '')) {
+        el.textContent = '✓ Tersimpan permanen (siap cetak PDF)';
+        el.style.color = '#047857';
+        el.style.fontWeight = '600';
+      }
+    });
+
+    // Tampilkan gambar pratinjau yang sudah ada atau buat kotak pratinjau persisten
+    let img = group.querySelector('img');
+    if (!img) {
+      img = document.createElement('img');
+      img.dataset.pphmSlot = slotKey;
+      img.style.display = 'block';
+      img.style.maxHeight = slotKey === 'logo' ? '72px' : '64px';
+      img.style.maxWidth = '180px';
+      img.style.marginTop = '8px';
+      img.style.padding = '4px';
+      img.style.border = '1px solid #cbd5e1';
+      img.style.borderRadius = '6px';
+      img.style.background = '#ffffff';
+      inputEl.insertAdjacentElement('afterend', img);
+    }
+    img.src = dataUrl;
+    img.style.display = 'block';
+    img.style.visibility = 'visible';
+  }
+
+  function hydrateKopFormUI() {
+    const store = loadKopStore();
+    syncKopStoreToDb(store);
+
+    const kopCard = findKopSectionContainer();
+    if (!kopCard) return;
+
+    // Pulihkan semua input teks
+    kopCard.querySelectorAll('input[type="text"], input:not([type])').forEach(inp => {
+      const key = detectTextSlot(inp);
+      if (key && store[key] && !inp.dataset.pphmHydrated) {
+        inp.value = store[key];
+        inp.dataset.pphmHydrated = '1';
+      }
+      if (!inp.dataset.pphmTextBound) {
+        inp.dataset.pphmTextBound = '1';
+        inp.addEventListener('change', function () {
+          const k = detectTextSlot(this);
+          if (!k) return;
+          const cur = loadKopStore();
+          cur[k] = this.value.trim();
+          saveKopStore(cur);
+        });
+      }
+    });
+
+    // Pulihkan dan ikat semua input file (Logo, TTD Kiyai, Stempel, TTD Bendahara, Stempel Keuangan)
+    kopCard.querySelectorAll('input[type="file"]').forEach(fileInp => {
+      const slot = detectFileSlot(fileInp);
+      if (!slot) return;
+
+      if (store[slot]) {
+        updateFieldPreviewUI(fileInp, slot, store[slot]);
+      }
+
+      if (!fileInp.dataset.pphmFileBound) {
+        fileInp.dataset.pphmFileBound = '1';
+        fileInp.addEventListener('change', async function () {
+          const file = this.files && this.files[0];
+          if (!file) return;
+          const isLogo = slot === 'logo';
+          try {
+            const compressed = await compressAndCleanImage(file, {
+              maxDim: isLogo ? 220 : 250,
+              makeTransparent: !isLogo
+            });
+            const cur = loadKopStore();
+            cur[slot] = compressed;
+            saveKopStore(cur);
+            updateFieldPreviewUI(this, slot, compressed);
+            if (typeof saveState === 'function') saveState();
+            if (typeof toast === 'function') {
+              toast('Gambar berhasil dikompres & disimpan permanen!');
+            }
+          } catch (err) {
+            console.error('Gagal memproses gambar:', err);
+          }
+        });
+      }
+    });
+  }
+
+  // --- PASTIKAN LOGO, TTD & STEMPEL SELALU MUNCUL DI REKAP PDF / CETAK ---
+  function injectAssetsIntoDocument(targetDoc) {
+    const store = loadKopStore();
+    if (!targetDoc) return;
+
+    // 1. Perbaiki semua <img> kosong atau rusak pada area kop & tanda tangan
+    targetDoc.querySelectorAll('img').forEach(img => {
+      const sig = (
+        (img.id || '') + ' ' +
+        (img.className || '') + ' ' +
+        (img.alt || '') + ' ' +
+        (img.dataset.pphmSlot || '') + ' ' +
+        (img.parentElement?.textContent || '')
+      ).toLowerCase();
+
+      let matchedUrl = null;
+      if (/logo/.test(sig) && store.logo) matchedUrl = store.logo;
+      else if (/ttd.*kiyai|ttd.*pengasuh/.test(sig) && store.ttdKiyai) matchedUrl = store.ttdKiyai;
+      else if (/stempel.*bendahara|stempel.*keuangan/.test(sig) && store.stempelBendahara) matchedUrl = store.stempelBendahara;
+      else if (/stempel/.test(sig) && (store.stempelKiyai || store.stempelBendahara)) matchedUrl = store.stempelKiyai || store.stempelBendahara;
+      else if (/ttd.*bendahara|ttd.*keuangan/.test(sig) && store.ttdBendahara) matchedUrl = store.ttdBendahara;
+
+      if (matchedUrl && (!img.getAttribute('src') || img.getAttribute('src') === '' || img.naturalWidth === 0)) {
+        img.src = matchedUrl;
+      }
+      if (img.getAttribute('src') && img.getAttribute('src').startsWith('data:image')) {
+        img.style.display = 'inline-block';
+        img.style.visibility = 'visible';
+        img.style.opacity = '1';
+      }
+    });
+
+    // 2. Jika blok tanda tangan pada rekap PDF belum memiliki <img> sama sekali, sisipkan otomatis
+    const blocks = targetDoc.querySelectorAll('td, div, p');
+    blocks.forEach(box => {
+      if (box.children.length > 6) return;
+      const txt = (box.textContent || '').trim();
+      const hasImg = box.querySelector('img[src^="data:image"]');
+      if (hasImg) return;
+
+      const isKiyaiSign = store.namaKiyai && txt.includes(store.namaKiyai) && /pengasuh|kiyai|mengetahui/i.test(txt);
+      const isBendaharaSign = store.namaBendahara && txt.includes(store.namaBendahara) && /bendahara|keuangan/i.test(txt);
+
+      if (isKiyaiSign && (store.ttdKiyai || store.stempelKiyai)) {
+        const wrap = targetDoc.createElement('div');
+        wrap.style.cssText = 'position:relative; height:68px; margin:4px auto; display:flex; align-items:center; justify-content:center;';
+        if (store.stempelKiyai) {
+          const st = targetDoc.createElement('img');
+          st.src = store.stempelKiyai;
+          st.style.cssText = 'height:64px; opacity:0.85; position:relative; margin-right:-24px; pointer-events:none;';
+          wrap.appendChild(st);
+        }
+        if (store.ttdKiyai) {
+          const ttd = targetDoc.createElement('img');
+          ttd.src = store.ttdKiyai;
+          ttd.style.cssText = 'height:60px; position:relative; z-index:2;';
+          wrap.appendChild(ttd);
+        }
+        const targetTextNode = Array.from(box.querySelectorAll('*')).find(el => el.textContent.includes(store.namaKiyai));
+        if (targetTextNode && targetTextNode.parentElement === box) {
+          box.insertBefore(wrap, targetTextNode);
+        } else {
+          box.appendChild(wrap);
+        }
+      } else if (isBendaharaSign && (store.ttdBendahara || store.stempelBendahara)) {
+        const wrap = targetDoc.createElement('div');
+        wrap.style.cssText = 'position:relative; height:68px; margin:4px auto; display:flex; align-items:center; justify-content:center;';
+        const stSrc = store.stempelBendahara || store.stempelKiyai;
+        if (stSrc) {
+          const st = targetDoc.createElement('img');
+          st.src = stSrc;
+          st.style.cssText = 'height:64px; opacity:0.85; position:relative; margin-right:-24px; pointer-events:none;';
+          wrap.appendChild(st);
+        }
+        if (store.ttdBendahara) {
+          const ttd = targetDoc.createElement('img');
+          ttd.src = store.ttdBendahara;
+          ttd.style.cssText = 'height:60px; position:relative; z-index:2;';
+          wrap.appendChild(ttd);
+        }
+        const targetTextNode = Array.from(box.querySelectorAll('*')).find(el => el.textContent.includes(store.namaBendahara));
+        if (targetTextNode && targetTextNode.parentElement === box) {
+          box.insertBefore(wrap, targetTextNode);
+        } else {
+          box.appendChild(wrap);
+        }
+      }
+    });
+  }
+
+  // Tangkap tombol Simpan di bagian Kop Surat
+  document.addEventListener('click', function (e) {
+    const btn = e.target.closest('button');
+    if (btn) {
+      const kopCard = findKopSectionContainer();
+      if (kopCard && kopCard.contains(btn) && /simpan/i.test(btn.textContent || '')) {
+        const cur = loadKopStore();
+        kopCard.querySelectorAll('input[type="text"], input:not([type])').forEach(inp => {
+          const k = detectTextSlot(inp);
+          if (k) cur[k] = inp.value.trim();
+        });
+        saveKopStore(cur);
+        if (typeof saveState === 'function') saveState();
+        hydrateKopFormUI();
+        if (typeof toast === 'function') toast('Kop Surat, TTD & Stempel tersimpan permanen!');
+      }
+
+      // Jika tombol Cetak / PDF diklik, pastikan semua gambar terisi dulu
+      if (/pdf|cetak|print|rekap/i.test(btn.textContent || '')) {
+        syncKopStoreToDb();
+        injectAssetsIntoDocument(document);
+      }
+    }
+    setTimeout(hydrateKopFormUI, 50);
+  }, true);
+
+  // Kawal window.print() pada halaman utama
+  const _origPrint = window.print;
+  window.print = function () {
+    syncKopStoreToDb();
+    injectAssetsIntoDocument(document);
+    return _origPrint.apply(this, arguments);
+  };
+
+  // Kawal jendela popup cetak PDF (window.open) agar gambar selalu terpasang & selesai dimuat sebelum print
+  const _origOpen = window.open;
+  window.open = function () {
+    syncKopStoreToDb();
+    const win = _origOpen.apply(this, arguments);
+    if (win) {
+      try {
+        const origWinPrint = win.print;
+        win.print = function () {
+          try { injectAssetsIntoDocument(win.document); } catch (e) {}
+          setTimeout(() => {
+            try { origWinPrint.apply(win, arguments); } catch (e) {}
+          }, 180);
+        };
+        setTimeout(() => {
+          try { injectAssetsIntoDocument(win.document); } catch (e) {}
+        }, 120);
+      } catch (e) {}
+    }
+    return win;
+  };
+
+  // Pulihkan saat halaman dimuat dan setelah syncPull Google Sheets
+  const _origEnterAdmin = window.enterAdminDashboard;
+  window.enterAdminDashboard = function () {
+    syncKopStoreToDb();
+    if (typeof _origEnterAdmin === 'function') _origEnterAdmin.apply(this, arguments);
+    hydrateKopFormUI();
+  };
+
+  const _origGoAdminPage = window.goAdminPage;
+  window.goAdminPage = function () {
+    syncKopStoreToDb();
+    if (typeof _origGoAdminPage === 'function') _origGoAdminPage.apply(this, arguments);
+    hydrateKopFormUI();
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', hydrateKopFormUI);
+  } else {
+    hydrateKopFormUI();
+  }
+})();
+</script>
 </body>
 </html>
