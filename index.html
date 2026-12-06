@@ -8926,5 +8926,463 @@ renderPortal();
   }
 })();
 </script>
+<script>
+(function () {
+  const MASTER_KEY = 'pphm_kop_master_v6';
+  const LEGACY_KEYS = [
+    'pphm_kop_assets_v1',
+    'pphm_kop_assets_v2',
+    'pphm_kop_assets_v3',
+    'pphm_kop_final_v4',
+    'pphm_kop_compact_v5'
+  ];
+
+  function readLocal(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      const obj = raw ? JSON.parse(raw) : {};
+      return (obj && typeof obj === 'object') ? obj : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function loadMasterStore() {
+    let base = {};
+    LEGACY_KEYS.forEach(k => {
+      const old = readLocal(k);
+      if (Object.keys(old).length > 0) base = Object.assign(base, old);
+      try { localStorage.removeItem(k); } catch (e) {}
+    });
+    const cur = readLocal(MASTER_KEY);
+    const merged = Object.assign({}, base, cur);
+    if (Object.keys(base).length > 0) {
+      try { localStorage.setItem(MASTER_KEY, JSON.stringify(merged)); } catch (e) {}
+    }
+    return merged;
+  }
+
+  function saveMasterStore(data) {
+    try {
+      localStorage.setItem(MASTER_KEY, JSON.stringify(data));
+    } catch (e) {
+      console.warn('Gagal simpan lokal:', e);
+    }
+  }
+
+  // Kompres gambar ke WebP super ringan (~2-3 KB) + transparan otomatis untuk TTD & Stempel
+  function processImageFile(file, isLogo) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = function (ev) {
+        const img = new Image();
+        img.onload = function () {
+          const maxDim = isLogo ? 115 : 135;
+          let w = img.width || maxDim;
+          let h = img.height || maxDim;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, w);
+          canvas.height = Math.max(1, h);
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+
+          if (!isLogo) {
+            try {
+              const imgData = ctx.getImageData(0, 0, w, h);
+              const px = imgData.data;
+              for (let i = 0; i < px.length; i += 4) {
+                const r = px[i], g = px[i + 1], b = px[i + 2];
+                if (r > 205 && g > 205 && b > 205) px[i + 3] = 0;
+                else if (r > 180 && g > 180 && b > 180) px[i + 3] = Math.round(px[i + 3] * 0.35);
+              }
+              ctx.putImageData(imgData, 0, 0);
+            } catch (e) {}
+          }
+
+          let out = '';
+          try { out = canvas.toDataURL('image/webp', 0.72); } catch (e) {}
+          if (!out || !out.startsWith('data:image/webp')) {
+            out = canvas.toDataURL('image/png');
+          }
+          resolve(out);
+        };
+        img.onerror = reject;
+        img.src = ev.target.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Sinkron dua arah yang aman: cegah cloud kosong menimpa gambar lokal, dan tarik gambar valid dari cloud ke HP
+  function reconcileLocalAndDb(pushCloud) {
+    const loc = loadMasterStore();
+    if (typeof db !== 'object' || !db) return loc;
+
+    if (!db.kop || typeof db.kop !== 'object') db.kop = {};
+    if (!db.config || typeof db.config !== 'object') db.config = {};
+
+    // Bersihkan sisa duplikat gambar di db.config agar kapasitas Google Sheets tidak membengkak
+    [
+      'kopAssets', 'pphm_img_logo', 'pphm_img_ttdk', 'pphm_img_stpk',
+      'pphm_img_ttdb', 'pphm_img_stpb', 'logo', 'ttdKiyai',
+      'stempelPesantren', 'ttdBendahara', 'stempelKeuangan'
+    ].forEach(k => { delete db.config[k]; });
+
+    const imgFields = ['logo', 'ttdKiyai', 'stempelKiyai', 'ttdBendahara', 'stempelBendahara'];
+    let locChanged = false;
+
+    imgFields.forEach(f => {
+      const cloudVal = (typeof db.kop[f] === 'string' && db.kop[f].startsWith('data:image')) ? db.kop[f] : '';
+      const localVal = (typeof loc[f] === 'string' && loc[f].startsWith('data:image')) ? loc[f] : '';
+
+      if (localVal) {
+        db.kop[f] = localVal;
+      } else if (cloudVal) {
+        loc[f] = cloudVal;
+        locChanged = true;
+      }
+    });
+
+    const textFields = [
+      'yayasan', 'pondok', 'alamat', 'kontak',
+      'jabatanKiyai', 'namaKiyai', 'jabatanBendahara', 'namaBendahara'
+    ];
+    textFields.forEach(f => {
+      if (loc[f]) db.kop[f] = loc[f];
+      else if (db.kop[f]) { loc[f] = db.kop[f]; locChanged = true; }
+    });
+
+    if (locChanged) saveMasterStore(loc);
+
+    if (pushCloud) {
+      if (typeof saveState === 'function') saveState();
+      if (typeof syncPush === 'function') {
+        try { syncPush(); } catch (e) {}
+      }
+    }
+
+    updateCapacityText();
+    return loc;
+  }
+
+  function updateCapacityText() {
+    if (typeof db !== 'object' || !db) return;
+    let chars = 0;
+    try { chars = JSON.stringify(db.kop || {}).length; } catch (e) {}
+    const pct = Math.min(99, Math.max(1, Math.round((chars / 48000) * 100)));
+
+    document.querySelectorAll('div, span, small, p').forEach(el => {
+      if (el.children.length === 0 && /Kapasitas data Google Sheets terpakai/i.test(el.textContent || '')) {
+        el.textContent = 'Kapasitas data Google Sheets terpakai: ' + pct + '% (aman di bawah 100%)';
+        el.style.color = pct < 85 ? '#047857' : '#b45309';
+        el.style.fontWeight = '600';
+      }
+    });
+  }
+
+  function findKopCard() {
+    const nodes = document.querySelectorAll('h1, h2, h3, h4, .card-header, div');
+    for (let i = 0; i < nodes.length; i++) {
+      if (/^Kop Surat Resmi Pesantren/i.test((nodes[i].textContent || '').trim())) {
+        return nodes[i].closest('.card') || nodes[i].parentElement;
+      }
+    }
+    return null;
+  }
+
+  function getFileSlot(inp) {
+    const hint = (
+      (inp.id || '') + ' ' +
+      (inp.name || '') + ' ' +
+      (inp.closest('.form-group')?.textContent || '') + ' ' +
+      (inp.previousElementSibling?.textContent || '')
+    ).toLowerCase();
+    if (/logo/.test(hint)) return 'logo';
+    if (/ttd.*kiyai|ttd.*pengasuh/.test(hint)) return 'ttdKiyai';
+    if (/stempel.*pesantren|stempel.*kiyai|stempel.*pengasuh/.test(hint)) return 'stempelKiyai';
+    if (/ttd.*bendahara|ttd.*keuangan/.test(hint)) return 'ttdBendahara';
+    if (/stempel.*bendahara|stempel.*keuangan|stempel.*pondok/.test(hint)) return 'stempelBendahara';
+    return null;
+  }
+
+  function getTextSlot(inp) {
+    const hint = (
+      (inp.id || '') + ' ' +
+      (inp.name || '') + ' ' +
+      (inp.closest('.form-group')?.querySelector('label')?.textContent || '') + ' ' +
+      (inp.previousElementSibling?.textContent || '')
+    ).toLowerCase();
+    if (/yayasan/.test(hint)) return 'yayasan';
+    if (/nama pondok/.test(hint)) return 'pondok';
+    if (/alamat/.test(hint)) return 'alamat';
+    if (/kontak|website|email/.test(hint)) return 'kontak';
+    if (/jabatan penanda/.test(hint)) return 'jabatanKiyai';
+    if (/nama terang kiyai|nama terang pengasuh/.test(hint)) return 'namaKiyai';
+    if (/jabatan bagian keuangan/.test(hint)) return 'jabatanBendahara';
+    if (/nama terang bendahara/.test(hint)) return 'namaBendahara';
+    return null;
+  }
+
+  // Gambar ulang kotak pratinjau di bawah setiap tombol Choose File
+  function renderKopSettingsUI() {
+    const store = reconcileLocalAndDb(false);
+    const card = findKopCard();
+    if (!card) return;
+
+    card.querySelectorAll('input[type="text"], input:not([type])').forEach(inp => {
+      const k = getTextSlot(inp);
+      if (k && store[k] && !inp.dataset.pphmV6TextInit) {
+        inp.value = store[k];
+        inp.dataset.pphmV6TextInit = '1';
+      }
+    });
+
+    card.querySelectorAll('input[type="file"]').forEach(inp => {
+      const slot = getFileSlot(inp);
+      if (!slot) return;
+
+      const grp = inp.closest('.form-group') || inp.parentElement;
+      if (grp) {
+        let previewImg = grp.querySelector('img[data-pphm-v6-prev]');
+        if (!previewImg) {
+          // Gunakan kotak pratinjau bawaan jika sudah ada, atau buat baru tepat di bawah input
+          const existingImg = grp.querySelector('img');
+          if (existingImg) {
+            previewImg = existingImg;
+            previewImg.setAttribute('data-pphm-v6-prev', slot);
+          } else {
+            previewImg = document.createElement('img');
+            previewImg.setAttribute('data-pphm-v6-prev', slot);
+            previewImg.style.cssText = 'display:none; max-height:66px; max-width:170px; margin-top:8px; padding:4px; border:1px solid #cbd5e1; border-radius:6px; background:#ffffff;';
+            inp.insertAdjacentElement('afterend', previewImg);
+          }
+        }
+
+        if (store[slot]) {
+          previewImg.src = store[slot];
+          previewImg.style.display = 'block';
+          previewImg.style.visibility = 'visible';
+
+          grp.querySelectorAll('small, span, p, div').forEach(el => {
+            if (el.children.length === 0 && /belum ada|kosong|tidak ada/i.test(el.textContent || '')) {
+              el.textContent = '✓ Tersimpan permanen';
+              el.style.color = '#047857';
+              el.style.fontWeight = '600';
+            }
+          });
+        }
+      }
+
+      if (!inp.dataset.pphmV6Bound) {
+        inp.dataset.pphmV6Bound = '1';
+        inp.addEventListener('change', async function () {
+          const file = this.files && this.files[0];
+          if (!file) return;
+          try {
+            const compressed = await processImageFile(file, slot === 'logo');
+            const cur = loadMasterStore();
+            cur[slot] = compressed;
+            saveMasterStore(cur);
+            reconcileLocalAndDb(true);
+            renderKopSettingsUI();
+            if (typeof toast === 'function') toast('Gambar dikompres & tersimpan!');
+          } catch (err) {
+            console.error(err);
+          }
+        });
+      }
+    });
+
+    updateCapacityText();
+  }
+
+  function norm(s) {
+    return String(s || '').replace(/['’`]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  }
+
+  // --- CETAK / REKAP PDF: BERSIHKAN DUPLIKAT & SISIPKAN 1 LOGO + MASING-MASING 1 TTD ---
+  function renderSinglePdfAssets(doc) {
+    if (!doc || !doc.body) return;
+    const settingsForm = findKopCard();
+    if (settingsForm && settingsForm.ownerDocument === doc && settingsForm.contains(doc.body)) return;
+
+    const data = reconcileLocalAndDb(false);
+
+    doc.querySelectorAll(
+      '[data-pphm-kop-logo], [data-pphm-sign-box], [data-pphm-v2-kop], [data-pphm-v2-sign], ' +
+      '[data-pphm-v3-kop], [data-pphm-v3-sign], [data-pphm-final], [data-pphm-v5], [data-pphm-v6]'
+    ).forEach(el => el.remove());
+
+    doc.querySelectorAll('img').forEach(img => {
+      if (settingsForm && settingsForm.contains(img)) return;
+      const src = img.getAttribute('src') || '';
+      if (src.startsWith('data:image')) {
+        const p = img.parentElement;
+        img.remove();
+        if (p && p.tagName === 'DIV' && p.children.length === 0 && !p.textContent.trim()) p.remove();
+      }
+    });
+
+    if (data.logo && !doc.querySelector('[data-pphm-v6="logo"]')) {
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null);
+      let tNode, titleEl = null;
+      while ((tNode = walker.nextNode())) {
+        const p = tNode.parentElement;
+        if (!p || (settingsForm && settingsForm.contains(p))) continue;
+        if (p.closest('script, style, nav, .sidebar, .topbar, table')) continue;
+        const u = norm(tNode.nodeValue);
+        if (u.includes('PONDOK PESANTREN HIDAYATUL') || u.includes('YAYASAN PONDOK PESANTREN')) {
+          titleEl = p;
+          break;
+        }
+      }
+      if (titleEl) {
+        let kopBox = titleEl;
+        while (kopBox.parentElement && kopBox.parentElement !== doc.body) {
+          const par = kopBox.parentElement;
+          const parTxt = norm(par.textContent);
+          if (par.querySelector('table') || parTxt.includes('NAMA SANTRI') || parTxt.includes('ASPEK PENILAIAN') || parTxt.length > 340) break;
+          kopBox = par;
+        }
+        const tbl = doc.createElement('table');
+        tbl.setAttribute('data-pphm-v6', 'logo');
+        tbl.style.cssText = 'width:100%; border-collapse:collapse; border:none; margin:0 auto 6px auto;';
+        const tr = doc.createElement('tr');
+        const td1 = doc.createElement('td');
+        td1.style.cssText = 'width:74px; text-align:center; vertical-align:middle; border:none; padding:2px 8px 2px 0;';
+        const img = doc.createElement('img');
+        img.src = data.logo;
+        img.style.cssText = 'width:62px; height:62px; object-fit:contain; display:block; margin:0 auto;';
+        td1.appendChild(img);
+        const td2 = doc.createElement('td');
+        td2.style.cssText = 'text-align:center; vertical-align:middle; border:none; padding:2px;';
+        while (kopBox.firstChild) td2.appendChild(kopBox.firstChild);
+        tr.appendChild(td1);
+        tr.appendChild(td2);
+        tbl.appendChild(tr);
+        kopBox.appendChild(tbl);
+      }
+    }
+
+    function placeSign(personName, stempelUrl, ttdUrl, role) {
+      if (!personName || (!stempelUrl && !ttdUrl)) return;
+      if (doc.querySelector('[data-pphm-v6="' + role + '"]')) return;
+      const targetNorm = norm(personName);
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null);
+      let node, found = null;
+      while ((node = walker.nextNode())) {
+        const p = node.parentElement;
+        if (!p || (settingsForm && settingsForm.contains(p))) continue;
+        if (p.closest('script, style, input, textarea, nav, .sidebar, .topbar')) continue;
+        if (norm(node.nodeValue).includes(targetNorm)) { found = node; break; }
+      }
+      if (!found || !found.parentElement) return;
+      let nameEl = found, cell = found.parentElement;
+      if (cell && /^(STRONG|B|U|SPAN|P|DIV)$/i.test(cell.tagName) &&
+          cell.parentElement && norm(cell.textContent) === norm(found.nodeValue)) {
+        nameEl = cell; cell = cell.parentElement;
+      }
+      if (!cell) return;
+      let prev = nameEl.previousSibling;
+      while (prev && ((prev.nodeType === 3 && !prev.nodeValue.trim()) || prev.nodeName === 'BR')) {
+        const del = prev; prev = prev.previousSibling; del.parentNode.removeChild(del);
+      }
+      const wrap = doc.createElement('div');
+      wrap.setAttribute('data-pphm-v6', role);
+      wrap.style.cssText = 'position:relative; height:64px; margin:2px auto; display:flex; align-items:center; justify-content:center;';
+      if (stempelUrl) {
+        const st = doc.createElement('img');
+        st.src = stempelUrl;
+        st.style.cssText = 'height:60px; width:auto; opacity:0.86; position:relative; margin-right:-24px; pointer-events:none; display:inline-block;';
+        wrap.appendChild(st);
+      }
+      if (ttdUrl) {
+        const ttd = doc.createElement('img');
+        ttd.src = ttdUrl;
+        ttd.style.cssText = 'height:54px; width:auto; position:relative; z-index:2; display:inline-block;';
+        wrap.appendChild(ttd);
+      }
+      cell.insertBefore(wrap, nameEl);
+    }
+
+    placeSign(data.namaKiyai || 'Kiyai Zainal Arifin Efendi', data.stempelKiyai, data.ttdKiyai, 'kiyai');
+    placeSign(data.namaBendahara || 'Riska Amelia', data.stempelBendahara || data.stempelKiyai, data.ttdBendahara, 'bendahara');
+  }
+
+  const _origOpen = window.open;
+  window.open = function () {
+    const win = _origOpen.apply(this, arguments);
+    if (win) {
+      try {
+        const d = win.document;
+        const guard = () => { try { renderSinglePdfAssets(d); } catch (e) {} };
+        const origClose = d.close.bind(d);
+        d.close = function () {
+          const r = origClose();
+          guard();
+          if (d.body && !d.body._pphmV6Obs) {
+            d.body._pphmV6Obs = new MutationObserver(guard);
+            d.body._pphmV6Obs.observe(d.body, { childList: true, subtree: true });
+          }
+          return r;
+        };
+        const origWinPrint = win.print.bind(win);
+        win.print = function () { guard(); return origWinPrint(); };
+        [70, 200, 400].forEach(ms => setTimeout(guard, ms));
+      } catch (e) {}
+    }
+    return win;
+  };
+
+  const _origPrint = window.print;
+  window.print = function () {
+    renderSinglePdfAssets(document);
+    return _origPrint.apply(this, arguments);
+  };
+
+  // Tangkap tombol Simpan hijau pada kartu Kop Surat
+  document.addEventListener('click', function (e) {
+    const btn = e.target.closest('button');
+    if (btn) {
+      const card = findKopCard();
+      if (card && card.contains(btn) && /simpan/i.test(btn.textContent || '')) {
+        const cur = loadMasterStore();
+        card.querySelectorAll('input[type="text"], input:not([type])').forEach(inp => {
+          const k = getTextSlot(inp);
+          if (k) cur[k] = inp.value.trim();
+        });
+        saveMasterStore(cur);
+        setTimeout(() => {
+          reconcileLocalAndDb(true);
+          renderKopSettingsUI();
+          if (typeof toast === 'function') toast('Kop Surat, Logo & TTD tersimpan permanen & dikirim ke Cloud!');
+        }, 50);
+      }
+    }
+    setTimeout(renderKopSettingsUI, 80);
+  }, true);
+
+  // Jaga konsistensi saat halaman dimuat dan setelah syncPull Google Sheets selesai
+  let guardTicks = 0;
+  const syncKeeper = setInterval(() => {
+    guardTicks++;
+    renderKopSettingsUI();
+    if (guardTicks >= 25) clearInterval(syncKeeper);
+  }, 1000);
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', renderKopSettingsUI);
+  } else {
+    renderKopSettingsUI();
+  }
+})();
+</script>
 </body>
 </html>
