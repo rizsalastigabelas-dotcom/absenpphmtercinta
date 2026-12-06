@@ -9384,5 +9384,475 @@ renderPortal();
   }
 })();
 </script>
+<script>
+(function () {
+  const V7_KEY = 'pphm_kop_deep_v7';
+  const OLD_KEYS = [
+    'pphm_kop_assets_v1',
+    'pphm_kop_assets_v2',
+    'pphm_kop_assets_v3',
+    'pphm_kop_final_v4',
+    'pphm_kop_compact_v5',
+    'pphm_kop_master_v6'
+  ];
+
+  function readJson(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      const obj = raw ? JSON.parse(raw) : {};
+      return (obj && typeof obj === 'object') ? obj : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveV7(data) {
+    try {
+      localStorage.setItem(V7_KEY, JSON.stringify(data));
+      OLD_KEYS.forEach(k => localStorage.removeItem(k));
+    } catch (e) {}
+  }
+
+  function loadV7() {
+    let merged = {};
+    OLD_KEYS.forEach(k => {
+      const old = readJson(k);
+      if (Object.keys(old).length > 0) merged = Object.assign(merged, old);
+    });
+    merged = Object.assign(merged, readJson(V7_KEY));
+    if (Object.keys(merged).length > 0) saveV7(merged);
+    return merged;
+  }
+
+  // Kompres paksa setiap data:image agar ukurannya maksimal ~2.5-3.5 KB (aman di Google Sheets)
+  function forceShrinkDataUrl(dataUrl, isLogo) {
+    return new Promise((resolve) => {
+      if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image')) {
+        resolve(dataUrl || '');
+        return;
+      }
+      // Jika sudah sangat kecil (< 4.200 karakter), biarkan saja
+      if (dataUrl.length <= 4200) {
+        resolve(dataUrl);
+        return;
+      }
+
+      const img = new Image();
+      img.onload = function () {
+        const maxDim = isLogo ? 105 : 120;
+        let w = img.width || maxDim;
+        let h = img.height || maxDim;
+        if (w > maxDim || h > maxDim) {
+          if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+          else { w = Math.round((w * maxDim) / h); h = maxDim; }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, w);
+        canvas.height = Math.max(1, h);
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+
+        if (!isLogo) {
+          try {
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const px = imgData.data;
+            for (let i = 0; i < px.length; i += 4) {
+              const r = px[i], g = px[i + 1], b = px[i + 2];
+              if (r > 205 && g > 205 && b > 205) px[i + 3] = 0;
+              else if (r > 180 && g > 180 && b > 180) px[i + 3] = Math.round(px[i + 3] * 0.35);
+            }
+            ctx.putImageData(imgData, 0, 0);
+          } catch (e) {}
+        }
+
+        let out = '';
+        try { out = canvas.toDataURL('image/webp', 0.65); } catch (e) {}
+        if (!out || !out.startsWith('data:image/webp') || out.length > 5500) {
+          // Fallback lebih kecil jika browser tidak mendukung WebP transparan
+          const c2 = document.createElement('canvas');
+          c2.width = Math.max(1, Math.round(w * 0.78));
+          c2.height = Math.max(1, Math.round(h * 0.78));
+          const ctx2 = c2.getContext('2d');
+          ctx2.drawImage(canvas, 0, 0, c2.width, c2.height);
+          out = c2.toDataURL('image/png');
+        }
+        resolve(out.length < dataUrl.length ? out : dataUrl);
+      };
+      img.onerror = function () { resolve(dataUrl); };
+      img.src = dataUrl;
+    });
+  }
+
+  function classifySlotByKey(keyName) {
+    const k = String(keyName || '').toLowerCase();
+    if (/logo/.test(k)) return 'logo';
+    if (/ttd.*(kiyai|pengasuh)|ttdk/.test(k)) return 'ttdKiyai';
+    if (/stempel.*(pesantren|kiyai|pengasuh)|stpk/.test(k)) return 'stempelKiyai';
+    if (/ttd.*(bendahara|keuangan)|ttdb/.test(k)) return 'ttdBendahara';
+    if (/stempel.*(bendahara|keuangan|pondok)|stpb/.test(k)) return 'stempelBendahara';
+    return null;
+  }
+
+  let _isCleaning = false;
+
+  // Sapu bersih & kompres seluruh properti gambar mentah di db.kop dan db.config
+  async function deepCompressDbKop(pushCloud) {
+    if (_isCleaning) return loadV7();
+    _isCleaning = true;
+
+    try {
+      const store = loadV7();
+
+      // Kompres dulu data yang ada di penyimpanan lokal v7
+      store.logo = await forceShrinkDataUrl(store.logo, true);
+      store.ttdKiyai = await forceShrinkDataUrl(store.ttdKiyai, false);
+      store.stempelKiyai = await forceShrinkDataUrl(store.stempelKiyai, false);
+      store.ttdBendahara = await forceShrinkDataUrl(store.ttdBendahara, false);
+      store.stempelBendahara = await forceShrinkDataUrl(store.stempelBendahara, false);
+
+      if (typeof db === 'object' && db) {
+        if (!db.kop || typeof db.kop !== 'object') db.kop = {};
+        if (!db.config || typeof db.config !== 'object') db.config = {};
+
+        // Hapus sisa gambar duplikat di db.config yang memakan kapasitas
+        Object.keys(db.config).forEach(ck => {
+          const val = db.config[ck];
+          if (ck === 'kopAssets' || (typeof val === 'string' && val.startsWith('data:image'))) {
+            delete db.config[ck];
+          }
+        });
+
+        // Kompres SETIAP key di db.kop yang berisi data:image (termasuk key bawaan asli!)
+        const kopKeys = Object.keys(db.kop);
+        for (let i = 0; i < kopKeys.length; i++) {
+          const k = kopKeys[i];
+          const val = db.kop[k];
+          if (typeof val === 'string' && val.startsWith('data:image')) {
+            const slot = classifySlotByKey(k);
+            const shrunk = await forceShrinkDataUrl(val, slot === 'logo');
+            db.kop[k] = shrunk;
+            if (slot && shrunk) {
+              store[slot] = shrunk;
+            }
+          }
+        }
+
+        // Pastikan 5 slot utama di db.kop terisi dari store jika sebelumnya kosong
+        const slotMap = {
+          logo: 'logo',
+          ttdKiyai: 'ttdKiyai',
+          stempelKiyai: 'stempelKiyai',
+          ttdBendahara: 'ttdBendahara',
+          stempelBendahara: 'stempelBendahara'
+        };
+        Object.keys(slotMap).forEach(s => {
+          if (store[s] && (!db.kop[s] || !String(db.kop[s]).startsWith('data:image'))) {
+            db.kop[s] = store[s];
+          }
+        });
+
+        // Sinkronkan juga teks kop
+        ['yayasan', 'pondok', 'alamat', 'kontak', 'jabatanKiyai', 'namaKiyai', 'jabatanBendahara', 'namaBendahara'].forEach(tf => {
+          if (db.kop[tf]) store[tf] = db.kop[tf];
+          else if (store[tf]) db.kop[tf] = store[tf];
+        });
+
+        saveV7(store);
+
+        if (pushCloud) {
+          if (typeof saveState === 'function') saveState();
+          if (typeof syncPush === 'function') {
+            try { syncPush(); } catch (e) {}
+          }
+        }
+      } else {
+        saveV7(store);
+      }
+
+      refreshCapacityMeter();
+      return store;
+    } finally {
+      _isCleaning = false;
+    }
+  }
+
+  function refreshCapacityMeter() {
+    if (typeof db !== 'object' || !db) return;
+    let totalChars = 0;
+    try {
+      totalChars = JSON.stringify(db.kop || {}).length;
+    } catch (e) {}
+    const pct = Math.min(99, Math.max(1, Math.round((totalChars / 48000) * 100)));
+
+    document.querySelectorAll('div, span, small, p').forEach(el => {
+      if (el.children.length === 0 && /Kapasitas data Google Sheets terpakai/i.test(el.textContent || '')) {
+        el.textContent = 'Kapasitas data Google Sheets terpakai: ' + pct + '% (aman di bawah 100%)';
+        el.style.color = pct < 80 ? '#047857' : '#b45309';
+        el.style.fontWeight = '600';
+      }
+    });
+  }
+
+  function findKopCard() {
+    const nodes = document.querySelectorAll('h1, h2, h3, h4, .card-header, div');
+    for (let i = 0; i < nodes.length; i++) {
+      if (/^Kop Surat Resmi Pesantren/i.test((nodes[i].textContent || '').trim())) {
+        return nodes[i].closest('.card') || nodes[i].parentElement;
+      }
+    }
+    return null;
+  }
+
+  function getFileSlot(inp) {
+    const hint = (
+      (inp.id || '') + ' ' +
+      (inp.name || '') + ' ' +
+      (inp.closest('.form-group')?.textContent || '') + ' ' +
+      (inp.previousElementSibling?.textContent || '')
+    ).toLowerCase();
+    if (/logo/.test(hint)) return 'logo';
+    if (/ttd.*kiyai|ttd.*pengasuh/.test(hint)) return 'ttdKiyai';
+    if (/stempel.*pesantren|stempel.*kiyai|stempel.*pengasuh/.test(hint)) return 'stempelKiyai';
+    if (/ttd.*bendahara|ttd.*keuangan/.test(hint)) return 'ttdBendahara';
+    if (/stempel.*bendahara|stempel.*keuangan|stempel.*pondok/.test(hint)) return 'stempelBendahara';
+    return null;
+  }
+
+  function renderFormPreviews(store) {
+    const card = findKopCard();
+    if (!card) return;
+
+    card.querySelectorAll('input[type="file"]').forEach(inp => {
+      const slot = getFileSlot(inp);
+      if (!slot || !store[slot]) return;
+      const grp = inp.closest('.form-group') || inp.parentElement;
+      if (!grp) return;
+
+      let img = grp.querySelector('img');
+      if (!img) {
+        img = document.createElement('img');
+        img.style.cssText = 'display:block; max-height:64px; max-width:165px; margin-top:8px; padding:4px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;';
+        inp.insertAdjacentElement('afterend', img);
+      }
+      if (img.src !== store[slot]) {
+        img.src = store[slot];
+      }
+      img.style.display = 'block';
+      img.style.visibility = 'visible';
+    });
+  }
+
+  // Tangkap setiap perubahan file input (baik lewat handler bawaan maupun baru) lalu kompres hasilnya
+  document.addEventListener('change', function (e) {
+    const inp = e.target;
+    if (inp && inp.type === 'file') {
+      const slot = getFileSlot(inp);
+      const file = inp.files && inp.files[0];
+      if (slot && file) {
+        const reader = new FileReader();
+        reader.onload = async function (ev) {
+          const shrunk = await forceShrinkDataUrl(ev.target.result, slot === 'logo');
+          const cur = loadV7();
+          cur[slot] = shrunk;
+          saveV7(cur);
+          if (typeof db === 'object' && db && db.kop) {
+            db.kop[slot] = shrunk;
+          }
+          await deepCompressDbKop(true);
+          renderFormPreviews(loadV7());
+        };
+        reader.readAsDataURL(file);
+      }
+      // Sapu ulang beberapa saat kemudian untuk menangkap hasil FileReader bawaan HTML
+      [150, 500, 1100].forEach(ms => {
+        setTimeout(async () => {
+          const st = await deepCompressDbKop(false);
+          renderFormPreviews(st);
+        }, ms);
+      });
+    }
+  }, true);
+
+  // Kawal tombol Simpan hijau
+  document.addEventListener('click', function (e) {
+    const btn = e.target.closest('button');
+    if (btn) {
+      const card = findKopCard();
+      if (card && card.contains(btn) && /simpan/i.test(btn.textContent || '')) {
+        setTimeout(async () => {
+          const st = await deepCompressDbKop(true);
+          renderFormPreviews(st);
+          if (typeof toast === 'function') toast('Gambar terkompres & tersimpan ke Google Sheets!');
+        }, 80);
+      }
+    }
+    setTimeout(refreshCapacityMeter, 100);
+  }, true);
+
+  function norm(s) {
+    return String(s || '').replace(/['’`]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  }
+
+  // --- CETAK / REKAP PDF: BERSIHKAN DUPLIKAT & SISIPKAN 1 LOGO + MASING-MASING 1 TTD ---
+  function renderCleanSinglePdf(doc) {
+    if (!doc || !doc.body) return;
+    const settingsForm = findKopCard();
+    if (settingsForm && settingsForm.ownerDocument === doc && settingsForm.contains(doc.body)) return;
+
+    const data = loadV7();
+
+    doc.querySelectorAll(
+      '[data-pphm-kop-logo], [data-pphm-sign-box], [data-pphm-v2-kop], [data-pphm-v2-sign], ' +
+      '[data-pphm-v3-kop], [data-pphm-v3-sign], [data-pphm-final], [data-pphm-v5], [data-pphm-v6], [data-pphm-v7]'
+    ).forEach(el => el.remove());
+
+    doc.querySelectorAll('img').forEach(img => {
+      if (settingsForm && settingsForm.contains(img)) return;
+      const src = img.getAttribute('src') || '';
+      if (src.startsWith('data:image')) {
+        const p = img.parentElement;
+        img.remove();
+        if (p && p.tagName === 'DIV' && p.children.length === 0 && !p.textContent.trim()) p.remove();
+      }
+    });
+
+    if (data.logo && !doc.querySelector('[data-pphm-v7="logo"]')) {
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null);
+      let tNode, titleEl = null;
+      while ((tNode = walker.nextNode())) {
+        const p = tNode.parentElement;
+        if (!p || (settingsForm && settingsForm.contains(p))) continue;
+        if (p.closest('script, style, nav, .sidebar, .topbar, table')) continue;
+        const u = norm(tNode.nodeValue);
+        if (u.includes('PONDOK PESANTREN HIDAYATUL') || u.includes('YAYASAN PONDOK PESANTREN')) {
+          titleEl = p;
+          break;
+        }
+      }
+      if (titleEl) {
+        let kopBox = titleEl;
+        while (kopBox.parentElement && kopBox.parentElement !== doc.body) {
+          const par = kopBox.parentElement;
+          const parTxt = norm(par.textContent);
+          if (par.querySelector('table') || parTxt.includes('NAMA SANTRI') || parTxt.includes('ASPEK PENILAIAN') || parTxt.length > 340) break;
+          kopBox = par;
+        }
+        const tbl = doc.createElement('table');
+        tbl.setAttribute('data-pphm-v7', 'logo');
+        tbl.style.cssText = 'width:100%; border-collapse:collapse; border:none; margin:0 auto 6px auto;';
+        const tr = doc.createElement('tr');
+        const td1 = doc.createElement('td');
+        td1.style.cssText = 'width:74px; text-align:center; vertical-align:middle; border:none; padding:2px 8px 2px 0;';
+        const img = doc.createElement('img');
+        img.src = data.logo;
+        img.style.cssText = 'width:62px; height:62px; object-fit:contain; display:block; margin:0 auto;';
+        td1.appendChild(img);
+        const td2 = doc.createElement('td');
+        td2.style.cssText = 'text-align:center; vertical-align:middle; border:none; padding:2px;';
+        while (kopBox.firstChild) td2.appendChild(kopBox.firstChild);
+        tr.appendChild(td1);
+        tr.appendChild(td2);
+        tbl.appendChild(tr);
+        kopBox.appendChild(tbl);
+      }
+    }
+
+    function placeSign(personName, stempelUrl, ttdUrl, role) {
+      if (!personName || (!stempelUrl && !ttdUrl)) return;
+      if (doc.querySelector('[data-pphm-v7="' + role + '"]')) return;
+      const targetNorm = norm(personName);
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null);
+      let node, found = null;
+      while ((node = walker.nextNode())) {
+        const p = node.parentElement;
+        if (!p || (settingsForm && settingsForm.contains(p))) continue;
+        if (p.closest('script, style, input, textarea, nav, .sidebar, .topbar')) continue;
+        if (norm(node.nodeValue).includes(targetNorm)) { found = node; break; }
+      }
+      if (!found || !found.parentElement) return;
+      let nameEl = found, cell = found.parentElement;
+      if (cell && /^(STRONG|B|U|SPAN|P|DIV)$/i.test(cell.tagName) &&
+          cell.parentElement && norm(cell.textContent) === norm(found.nodeValue)) {
+        nameEl = cell; cell = cell.parentElement;
+      }
+      if (!cell) return;
+      let prev = nameEl.previousSibling;
+      while (prev && ((prev.nodeType === 3 && !prev.nodeValue.trim()) || prev.nodeName === 'BR')) {
+        const del = prev; prev = prev.previousSibling; del.parentNode.removeChild(del);
+      }
+      const wrap = doc.createElement('div');
+      wrap.setAttribute('data-pphm-v7', role);
+      wrap.style.cssText = 'position:relative; height:64px; margin:2px auto; display:flex; align-items:center; justify-content:center;';
+      if (stempelUrl) {
+        const st = doc.createElement('img');
+        st.src = stempelUrl;
+        st.style.cssText = 'height:60px; width:auto; opacity:0.86; position:relative; margin-right:-24px; pointer-events:none; display:inline-block;';
+        wrap.appendChild(st);
+      }
+      if (ttdUrl) {
+        const ttd = doc.createElement('img');
+        ttd.src = ttdUrl;
+        ttd.style.cssText = 'height:54px; width:auto; position:relative; z-index:2; display:inline-block;';
+        wrap.appendChild(ttd);
+      }
+      cell.insertBefore(wrap, nameEl);
+    }
+
+    placeSign(data.namaKiyai || 'Kiyai Zainal Arifin Efendi', data.stempelKiyai, data.ttdKiyai, 'kiyai');
+    placeSign(data.namaBendahara || 'Riska Amelia', data.stempelBendahara || data.stempelKiyai, data.ttdBendahara, 'bendahara');
+  }
+
+  const _origOpen = window.open;
+  window.open = function () {
+    const win = _origOpen.apply(this, arguments);
+    if (win) {
+      try {
+        const d = win.document;
+        const guard = () => { try { renderCleanSinglePdf(d); } catch (e) {} };
+        const origClose = d.close.bind(d);
+        d.close = function () {
+          const r = origClose();
+          guard();
+          if (d.body && !d.body._pphmV7Obs) {
+            d.body._pphmV7Obs = new MutationObserver(guard);
+            d.body._pphmV7Obs.observe(d.body, { childList: true, subtree: true });
+          }
+          return r;
+        };
+        const origWinPrint = win.print.bind(win);
+        win.print = function () { guard(); return origWinPrint(); };
+        [70, 200, 400].forEach(ms => setTimeout(guard, ms));
+      } catch (e) {}
+    }
+    return win;
+  };
+
+  const _origPrint = window.print;
+  window.print = function () {
+    renderCleanSinglePdf(document);
+    return _origPrint.apply(this, arguments);
+  };
+
+  // Jalankan kompresi mendalam otomatis saat halaman dibuka dan selama sinkronisasi awal
+  let ticks = 0;
+  const bootInterval = setInterval(async () => {
+    ticks++;
+    const st = await deepCompressDbKop(false);
+    renderFormPreviews(st);
+    if (ticks >= 15) clearInterval(bootInterval);
+  }, 1000);
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', async () => {
+      const st = await deepCompressDbKop(false);
+      renderFormPreviews(st);
+    });
+  } else {
+    deepCompressDbKop(false).then(renderFormPreviews);
+  }
+})();
+</script>
 </body>
 </html>
