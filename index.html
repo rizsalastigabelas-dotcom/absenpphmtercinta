@@ -11428,5 +11428,240 @@ renderPortal();
   }
 })();
 </script>
+<script>
+(function () {
+  function escHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // Ambil daftar santri aktif dari database aplikasi
+  function getActiveSantriList() {
+    if (typeof db !== 'object' || !db) return [];
+
+    let rawList = null;
+    const candidateKeys = ['santri', 'students', 'dataSantri', 'masterSantri', 'santriList'];
+    for (let i = 0; i < candidateKeys.length; i++) {
+      if (Array.isArray(db[candidateKeys[i]])) {
+        rawList = db[candidateKeys[i]];
+        break;
+      }
+    }
+
+    // Fallback: cari array di dalam db yang berisi objek data santri
+    if (!rawList) {
+      const keys = Object.keys(db);
+      for (let i = 0; i < keys.length; i++) {
+        const arr = db[keys[i]];
+        if (Array.isArray(arr) && arr.length > 0 && typeof arr[0] === 'object' && arr[0] !== null) {
+          const sample = arr[0];
+          if (('nama' in sample || 'name' in sample || 'namaSantri' in sample) &&
+              !('pelanggaran' in sample) && !('jenisPelanggaran' in sample) && !('nominal' in sample)) {
+            rawList = arr;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!Array.isArray(rawList)) return [];
+
+    // Filter hanya santri berstatus aktif
+    const activeOnly = rawList.filter(s => {
+      if (!s || typeof s !== 'object') return false;
+      const st = String(s.status || s.statusSantri || 'Aktif').trim();
+      return !/(alumni|boyong|keluar|nonaktif|non-aktif|lulus|berhenti)/i.test(st);
+    });
+
+    const finalList = activeOnly.length > 0 ? activeOnly : rawList;
+
+    // Hitung poin aktif masing-masing santri jika data pelanggaran tersedia
+    const logs = Array.isArray(db.pelanggaran) ? db.pelanggaran
+      : (Array.isArray(db.tazir) ? db.tazir
+      : (Array.isArray(db.poin) ? db.poin : []));
+
+    return finalList.map((s, idx) => {
+      const nama = s.nama || s.name || s.namaSantri || ('Santri #' + (idx + 1));
+      const nis = s.nis || s.nisn || s.idSantri || s.kode || '-';
+      const infoLokasi = [s.kamar, s.kelas, s.unit, s.asrama].filter(Boolean).join(' • ') || '-';
+
+      let poinAktif = 0;
+      logs.forEach(p => {
+        if (!p || typeof p !== 'object') return;
+        const sudahSelesai = p.selesai === true || p.tuntas === true || /selesai|tuntas/i.test(String(p.status || ''));
+        if (sudahSelesai) return;
+        const matchId = (s.id && p.santriId === s.id) || (nis !== '-' && String(p.nis || '') === String(nis));
+        const matchNama = String(p.namaSantri || p.santri || p.nama || '').trim().toLowerCase() === String(nama).trim().toLowerCase();
+        if (matchId || matchNama) {
+          poinAktif += Number(p.poin || p.bobot || 0) || 0;
+        }
+      });
+
+      return { nama, nis, infoLokasi, poinAktif };
+    });
+  }
+
+  // Temukan kartu statistik "TOTAL SANTRI / Terdaftar aktif"
+  function findTotalSantriCard() {
+    const nodes = document.querySelectorAll('div, section, article');
+    let best = null;
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      if (el.closest('table, nav, .sidebar, form')) continue;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt.length > 5 && txt.length < 95 && /TOTAL SANTRI/i.test(txt) && /Terdaftar aktif/i.test(txt)) {
+        if (!best || txt.length < (best.textContent || '').length) {
+          best = el;
+        }
+      }
+    }
+    return best;
+  }
+
+  function renderPanelRows(panel, list, query) {
+    const tbody = panel.querySelector('[data-pphm-santri-tbody]');
+    if (!tbody) return;
+    const q = String(query || '').trim().toLowerCase();
+    const filtered = !q ? list : list.filter(item =>
+      item.nama.toLowerCase().includes(q) ||
+      String(item.nis).toLowerCase().includes(q) ||
+      item.infoLokasi.toLowerCase().includes(q)
+    );
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" style="padding:14px 10px; text-align:center; color:#64748b; font-size:0.85rem;">Tidak ada nama santri yang cocok dengan pencarian.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map((item, i) => {
+      const badgeStyle = item.poinAktif >= 10
+        ? 'background:#fee2e2; color:#b91c1c;'
+        : (item.poinAktif > 0 ? 'background:#fef3c7; color:#b45309;' : 'background:#dcfce7; color:#15803d;');
+
+      return (
+        '<tr style="border-bottom:1px solid #f1f5f9;">' +
+          '<td style="padding:9px 8px; font-size:0.86rem; color:#0f172a; font-weight:600;">' +
+            (i + 1) + '. ' + escHtml(item.nama) +
+            '<div style="font-size:0.75rem; color:#64748b; font-weight:400;">NIS: ' + escHtml(item.nis) + '</div>' +
+          '</td>' +
+          '<td style="padding:9px 8px; font-size:0.82rem; color:#475569;">' + escHtml(item.infoLokasi) + '</td>' +
+          '<td style="padding:9px 8px; text-align:center;">' +
+            '<span style="display:inline-block; padding:2px 8px; border-radius:999px; font-size:0.75rem; font-weight:700; ' + badgeStyle + '">' +
+              item.poinAktif + ' Poin' +
+            '</span>' +
+          '</td>' +
+          '<td style="padding:9px 8px; text-align:right;">' +
+            '<button type="button" data-pphm-pick-santri="' + escHtml(item.nama) + '" ' +
+              'style="padding:4px 10px; border-radius:999px; border:1px solid #10b981; background:#ecfdf5; color:#047857; font-size:0.76rem; font-weight:600; cursor:pointer;">' +
+              'Pilih' +
+            '</button>' +
+          '</td>' +
+        '</tr>'
+      );
+    }).join('');
+  }
+
+  function toggleTotalSantriPanel(card) {
+    const existing = document.getElementById('pphmTotalSantriDetailCard');
+    if (existing) {
+      existing.remove();
+      return;
+    }
+
+    const list = getActiveSantriList();
+    const panel = document.createElement('div');
+    panel.id = 'pphmTotalSantriDetailCard';
+    panel.style.cssText = 'background:#ffffff; border:1px solid #cbd5e1; border-left:4px solid #10b981; border-radius:12px; padding:14px 16px; margin:12px 0 16px 0; box-shadow:0 4px 12px rgba(15,23,42,0.06);';
+
+    panel.innerHTML =
+      '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">' +
+        '<div style="font-weight:700; font-size:0.95rem; color:#0f172a;">Daftar Santri Terdaftar Aktif (' + list.length + ' Santri)</div>' +
+        '<div style="display:flex; gap:6px; align-items:center;">' +
+          '<span style="padding:4px 10px; border-radius:999px; background:#059669; color:#ffffff; font-size:0.76rem; font-weight:600;">Semua Aktif</span>' +
+          '<button type="button" id="pphmCloseTotalSantriBtn" style="padding:4px 12px; border-radius:999px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.76rem; font-weight:600; cursor:pointer;">Tutup</button>' +
+        '</div>' +
+      '</div>' +
+      '<input type="text" id="pphmSearchTotalSantri" placeholder="Ketik nama santri, NIS, atau kamar..." ' +
+        'style="width:100%; box-sizing:border-box; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.84rem; margin-bottom:10px; outline:none;" />' +
+      '<div style="overflow-x:auto; max-height:320px; overflow-y:auto;">' +
+        '<table style="width:100%; border-collapse:collapse; text-align:left;">' +
+          '<thead>' +
+            '<tr style="border-bottom:2px solid #e2e8f0; color:#64748b; font-size:0.74rem; text-transform:uppercase;">' +
+              '<th style="padding:6px 8px;">Santri</th>' +
+              '<th style="padding:6px 8px;">Kamar / Unit</th>' +
+              '<th style="padding:6px 8px; text-align:center;">Poin Aktif</th>' +
+              '<th style="padding:6px 8px; text-align:right;">Aksi</th>' +
+            '</tr>' +
+          '</thead>' +
+          '<tbody data-pphm-santri-tbody></tbody>' +
+        '</table>' +
+      '</div>';
+
+    const rowWrapper = card.parentElement || card;
+    rowWrapper.insertAdjacentElement('afterend', panel);
+
+    renderPanelRows(panel, list, '');
+
+    const searchInp = panel.querySelector('#pphmSearchTotalSantri');
+    if (searchInp) {
+      searchInp.addEventListener('input', function () {
+        renderPanelRows(panel, list, this.value);
+      });
+    }
+
+    const closeBtn = panel.querySelector('#pphmCloseTotalSantriBtn');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', function () {
+        panel.remove();
+      });
+    }
+
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function enhanceTotalSantriCard() {
+    const card = findTotalSantriCard();
+    if (!card || card.dataset.pphmTotalSantriWired === '1') return;
+    card.dataset.pphmTotalSantriWired = '1';
+    card.style.cursor = 'pointer';
+    card.title = 'Klik untuk melihat daftar santri terdaftar aktif';
+
+    card.addEventListener('click', function () {
+      toggleTotalSantriPanel(card);
+    });
+  }
+
+  // Tangkap klik tombol "Pilih" pada daftar santri aktif untuk otomatis mengisi kolom input pelanggaran
+  document.addEventListener('click', function (e) {
+    const pickBtn = e.target.closest('[data-pphm-pick-santri]');
+    if (pickBtn) {
+      const nama = pickBtn.getAttribute('data-pphm-pick-santri') || '';
+      const searchBox = document.querySelector('input[placeholder*="Cari nama / NIS" i], input[placeholder*="Cari Nama" i]');
+      if (searchBox) {
+        searchBox.value = nama;
+        searchBox.dispatchEvent(new Event('input', { bubbles: true }));
+        searchBox.dispatchEvent(new Event('change', { bubbles: true }));
+        searchBox.focus();
+        searchBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  });
+
+  // Pantau perpindahan halaman/tab agar kartu TOTAL SANTRI selalu aktif saat menu Pelanggaran dibuka
+  const observer = new MutationObserver(enhanceTotalSantriCard);
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: true });
+    enhanceTotalSantriCard();
+  } else {
+    document.addEventListener('DOMContentLoaded', () => {
+      observer.observe(document.body, { childList: true, subtree: true });
+      enhanceTotalSantriCard();
+    });
+  }
+})();
+</script>
 </body>
 </html>
