@@ -5174,5 +5174,334 @@ renderPortal();
   }
 })();
 </script>
+<script>
+(function () {
+  const safeEsc = typeof esc === 'function'
+    ? esc
+    : (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+
+  let _editRamIdx = -1;
+
+  function ensureRamadhanDefaults() {
+    if (typeof db !== 'object' || !db) return;
+    if (!db.config || typeof db.config !== 'object') db.config = {};
+    if (typeof db.config.ramadhanMode !== 'boolean') {
+      db.config.ramadhanMode = !!db.config.ramadhanMode;
+    }
+    if (!db.agenda || typeof db.agenda !== 'object') {
+      db.agenda = { mingguan: [], bulanan: [], tahunan: [], ramadhan: [] };
+    }
+    if (!Array.isArray(db.agenda.ramadhan)) {
+      db.agenda.ramadhan = [];
+    }
+  }
+
+  function applyRamadhanModeVisibility() {
+    ensureRamadhanDefaults();
+    const isOn = !!(db && db.config && db.config.ramadhanMode);
+
+    // 1. Sinkronkan status centang sakelar di menu Pengaturan Portal
+    const toggle = document.getElementById('cfgRamadhanToggle');
+    if (toggle) {
+      toggle.checked = isOn;
+    }
+
+    // 2. Sinkronkan Tab Absensi Ramadhan di menu navigasi admin
+    const tabRam = document.getElementById('tabPosRamadhan');
+    if (tabRam) {
+      tabRam.classList.toggle('hidden', !isOn);
+      tabRam.style.display = isOn ? '' : 'none';
+    }
+    document.querySelectorAll('[onclick*="ramadhan" i], [onclick*="Ramadhan"]').forEach(el => {
+      if (el.closest('#pphmRamadhanCrudCard') || el.id === 'cfgRamadhanToggle') return;
+      el.classList.toggle('hidden', !isOn);
+      el.style.display = isOn ? '' : 'none';
+    });
+
+    // 3. Sinkronkan bagian Agenda Ramadhan di halaman Portal Depan
+    const pubRamList = document.getElementById('pubAgendaRamadhanList');
+    if (pubRamList) {
+      pubRamList.classList.toggle('hidden', !isOn);
+      pubRamList.style.display = isOn ? '' : 'none';
+
+      // Sembunyikan juga kotak/judul pembungkus khusus Agenda Ramadhan tanpa menyentuh agenda lain
+      let wrapper = pubRamList.parentElement;
+      while (wrapper && wrapper !== document.body) {
+        const hasOtherAgenda = wrapper.querySelector('#pubAgendaMingguan, #pubAgendaBulanan, #pubAgendaTahunan');
+        if (hasOtherAgenda) {
+          wrapper = null;
+          break;
+        }
+        if (wrapper.classList && (wrapper.classList.contains('card') || wrapper.tagName === 'SECTION')) {
+          break;
+        }
+        if (wrapper.parentElement && wrapper.parentElement.querySelector('#pubAgendaMingguan, #pubAgendaBulanan, #pubAgendaTahunan')) {
+          break;
+        }
+        wrapper = wrapper.parentElement;
+      }
+      if (wrapper) {
+        wrapper.classList.toggle('hidden', !isOn);
+        wrapper.style.display = isOn ? '' : 'none';
+      }
+    }
+  }
+
+  function renderPortalRamadhanAgenda() {
+    ensureRamadhanDefaults();
+    const pubRamList = document.getElementById('pubAgendaRamadhanList');
+    if (pubRamList) {
+      pubRamList.innerHTML = db.agenda.ramadhan.length
+        ? db.agenda.ramadhan.map(item => {
+            const judul = item.judul || item.nama || item.keg || '-';
+            const waktu = item.tgl || item.waktu || '';
+            const ket = item.ket || item.isi || '';
+            return `
+              <div style="padding:10px 0; border-bottom:1px solid var(--slate-200);">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                  <strong>${safeEsc(judul)}</strong>
+                  ${waktu ? `<span class="badge badge-green">${safeEsc(waktu)}</span>` : ''}
+                </div>
+                ${ket ? `<p style="font-size:0.88rem; color:var(--slate-700); margin:0;">${safeEsc(ket)}</p>` : ''}
+              </div>
+            `;
+          }).join('')
+        : '<p style="color:var(--slate-500);">Belum ada agenda Pondok Ramadhan.</p>';
+    }
+    applyRamadhanModeVisibility();
+  }
+
+  function renderRamadhanCrudPanel() {
+    ensureRamadhanDefaults();
+    const toggle = document.getElementById('cfgRamadhanToggle');
+    if (!toggle) return;
+
+    // Cari baris/grup pembungkus sakelar agar form CRUD diletakkan tepat di bawah sakelar
+    const toggleBlock = toggle.closest('.form-group') || toggle.closest('label') || toggle.parentElement;
+    if (!toggleBlock || !toggleBlock.parentElement) return;
+
+    let panel = document.getElementById('pphmRamadhanCrudCard');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'pphmRamadhanCrudCard';
+      panel.style.marginTop = '12px';
+      panel.style.marginBottom = '16px';
+      panel.style.padding = '14px';
+      panel.style.borderRadius = '10px';
+      panel.style.border = '1px solid var(--slate-200, #e2e8f0)';
+      panel.style.background = 'var(--slate-50, #f8fafc)';
+      toggleBlock.parentElement.insertBefore(panel, toggleBlock.nextSibling);
+    }
+
+    const editItem = _editRamIdx >= 0 ? db.agenda.ramadhan[_editRamIdx] : null;
+    const editJudul = editItem ? (editItem.judul || editItem.nama || editItem.keg || '') : '';
+    const editWaktu = editItem ? (editItem.tgl || editItem.waktu || '') : '';
+    const editKet = editItem ? (editItem.ket || editItem.isi || '') : '';
+
+    panel.innerHTML = `
+      <div style="font-weight:700; margin-bottom:10px; color:var(--slate-800, #1e293b);">
+        Kelola Agenda Pondok Ramadhan (Tambah, Ubah &amp; Hapus)
+      </div>
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:10px;">
+        <div class="form-group" style="margin:0;">
+          <label>Judul Kegiatan</label>
+          <input type="text" id="ramAgendaJudul" placeholder="Contoh: Kajian Kitab Kuning Ramadhan" value="${safeEsc(editJudul)}">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>Tanggal / Waktu</label>
+          <input type="text" id="ramAgendaWaktu" placeholder="Contoh: 1–20 Ramadhan / 16.00 WIB" value="${safeEsc(editWaktu)}">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>Keterangan</label>
+          <input type="text" id="ramAgendaKet" placeholder="Contoh: Aula Utama / Seluruh Santri" value="${safeEsc(editKet)}">
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+        <button type="button" class="btn btn-primary btn-sm" onclick="window._pphmSaveRamAgenda()">
+          ${editItem ? 'Simpan Perubahan Agenda' : '+ Tambah Agenda Ramadhan'}
+        </button>
+        ${editItem ? '<button type="button" class="btn btn-outline btn-sm" onclick="window._pphmCancelRamAgenda()">Batal Ubah</button>' : ''}
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Judul Kegiatan</th>
+              <th>Tanggal / Waktu</th>
+              <th>Keterangan</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${db.agenda.ramadhan.length ? db.agenda.ramadhan.map((item, idx) => {
+              const j = item.judul || item.nama || item.keg || '-';
+              const w = item.tgl || item.waktu || '-';
+              const k = item.ket || item.isi || '-';
+              return `
+                <tr>
+                  <td><strong>${safeEsc(j)}</strong></td>
+                  <td><span class="badge badge-green">${safeEsc(w)}</span></td>
+                  <td>${safeEsc(k)}</td>
+                  <td style="white-space:nowrap;">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="window._pphmEditRamAgenda(${idx})">Ubah</button>
+                    <button type="button" class="btn btn-danger btn-sm" onclick="window._pphmDelRamAgenda(${idx})">Hapus</button>
+                  </td>
+                </tr>
+              `;
+            }).join('') : '<tr><td colspan="4" style="color:var(--slate-500);">Belum ada data Agenda Ramadhan.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  window._pphmSaveRamAgenda = function () {
+    ensureRamadhanDefaults();
+    const judul = (document.getElementById('ramAgendaJudul')?.value || '').trim();
+    const waktu = (document.getElementById('ramAgendaWaktu')?.value || '').trim();
+    const ket = (document.getElementById('ramAgendaKet')?.value || '').trim();
+    if (!judul) {
+      if (typeof toast === 'function') toast('Judul kegiatan Ramadhan wajib diisi.');
+      return;
+    }
+
+    const payload = {
+      id: (_editRamIdx >= 0 && db.agenda.ramadhan[_editRamIdx]?.id) || ('ram_' + Date.now()),
+      judul: judul,
+      tgl: waktu,
+      waktu: waktu,
+      ket: ket
+    };
+
+    if (_editRamIdx >= 0 && db.agenda.ramadhan[_editRamIdx]) {
+      db.agenda.ramadhan[_editRamIdx] = payload;
+      _editRamIdx = -1;
+      if (typeof toast === 'function') toast('Agenda Ramadhan diperbarui.');
+    } else {
+      db.agenda.ramadhan.push(payload);
+      if (typeof toast === 'function') toast('Agenda Ramadhan ditambahkan.');
+    }
+
+    if (typeof saveState === 'function') saveState();
+    renderPortalRamadhanAgenda();
+    renderRamadhanCrudPanel();
+  };
+
+  window._pphmEditRamAgenda = function (idx) {
+    _editRamIdx = idx;
+    renderRamadhanCrudPanel();
+    document.getElementById('ramAgendaJudul')?.focus();
+  };
+
+  window._pphmCancelRamAgenda = function () {
+    _editRamIdx = -1;
+    renderRamadhanCrudPanel();
+  };
+
+  window._pphmDelRamAgenda = function (idx) {
+    ensureRamadhanDefaults();
+    const item = db.agenda.ramadhan[idx];
+    if (!item) return;
+    const judul = item.judul || item.nama || item.keg || 'agenda ini';
+    if (!confirm('Hapus agenda Ramadhan "' + judul + '"?')) return;
+    db.agenda.ramadhan.splice(idx, 1);
+    if (_editRamIdx === idx) _editRamIdx = -1;
+    if (typeof saveState === 'function') saveState();
+    renderPortalRamadhanAgenda();
+    renderRamadhanCrudPanel();
+    if (typeof toast === 'function') toast('Agenda Ramadhan dihapus.');
+  };
+
+  function commitRamadhanToggleState(showMsg) {
+    ensureRamadhanDefaults();
+    const toggle = document.getElementById('cfgRamadhanToggle');
+    if (!toggle) return;
+    db.config.ramadhanMode = !!toggle.checked;
+    if (typeof saveState === 'function') saveState();
+    renderPortalRamadhanAgenda();
+    if (showMsg && typeof toast === 'function') {
+      toast('Mode Pondok Ramadhan: ' + (db.config.ramadhanMode ? 'AKTIF' : 'NONAKTIF') + ' (tersimpan).');
+    }
+  }
+
+  // Tangkap klik tombol "Simpan" pada kartu/halaman Pengaturan Portal Depan & Pondok Ramadhan
+  document.addEventListener('click', function (e) {
+    const btn = e.target.closest('button');
+    if (!btn || btn.closest('#pphmRamadhanCrudCard')) return;
+    const toggle = document.getElementById('cfgRamadhanToggle');
+    if (!toggle) return;
+
+    const hostCard = toggle.closest('.card') || toggle.closest('form') || toggle.parentElement;
+    const isInsidePortalCfg = hostCard && hostCard.contains(btn);
+    const isSaveBtn = /simpan/i.test(btn.textContent || '') || /savePortal/i.test(btn.getAttribute('onclick') || '');
+
+    if (isInsidePortalCfg && isSaveBtn) {
+      setTimeout(() => commitRamadhanToggleState(true), 20);
+    }
+  });
+
+  document.addEventListener('submit', function (e) {
+    const toggle = document.getElementById('cfgRamadhanToggle');
+    if (toggle && e.target && e.target.contains(toggle)) {
+      setTimeout(() => commitRamadhanToggleState(true), 20);
+    }
+  });
+
+  // Bungkus fungsi bawaan agar status sakelar & agenda Ramadhan selalu sinkron
+  const _origSavePortalCfg = window.savePortalCfg;
+  if (typeof _origSavePortalCfg === 'function') {
+    window.savePortalCfg = function () {
+      ensureRamadhanDefaults();
+      const toggle = document.getElementById('cfgRamadhanToggle');
+      if (toggle) db.config.ramadhanMode = !!toggle.checked;
+      const res = _origSavePortalCfg.apply(this, arguments);
+      commitRamadhanToggleState(false);
+      return res;
+    };
+  }
+
+  const _origRenderPortalCfgPage = window.renderPortalCfgPage;
+  window.renderPortalCfgPage = function () {
+    ensureRamadhanDefaults();
+    if (typeof _origRenderPortalCfgPage === 'function') {
+      _origRenderPortalCfgPage.apply(this, arguments);
+    }
+    const toggle = document.getElementById('cfgRamadhanToggle');
+    if (toggle) toggle.checked = !!db.config.ramadhanMode;
+    renderRamadhanCrudPanel();
+  };
+
+  const _origEnterAdminDashboard = window.enterAdminDashboard;
+  window.enterAdminDashboard = function () {
+    ensureRamadhanDefaults();
+    if (typeof _origEnterAdminDashboard === 'function') {
+      _origEnterAdminDashboard.apply(this, arguments);
+    }
+    renderPortalRamadhanAgenda();
+    renderRamadhanCrudPanel();
+  };
+
+  const _origGoAdminPage = window.goAdminPage;
+  window.goAdminPage = function (page) {
+    if (typeof _origGoAdminPage === 'function') {
+      _origGoAdminPage.apply(this, arguments);
+    }
+    renderPortalRamadhanAgenda();
+    if (page === 'portalcfg') renderRamadhanCrudPanel();
+  };
+
+  function initRamadhanSync() {
+    ensureRamadhanDefaults();
+    renderPortalRamadhanAgenda();
+    renderRamadhanCrudPanel();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initRamadhanSync);
+  } else {
+    initRamadhanSync();
+  }
+})();
+</script>
 </body>
 </html>
