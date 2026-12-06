@@ -10846,5 +10846,335 @@ renderPortal();
   }
 })();
 </script>
+<script>
+(function () {
+  const V10_KEY = 'pphm_kop_final_v10';
+  const PREV_KEYS = [
+    'pphm_kop_assets_v1',
+    'pphm_kop_assets_v2',
+    'pphm_kop_assets_v3',
+    'pphm_kop_final_v4',
+    'pphm_kop_compact_v5',
+    'pphm_kop_master_v6',
+    'pphm_kop_deep_v7',
+    'pphm_kop_budget_v8',
+    'pphm_kop_clean_v9'
+  ];
+
+  function readJson(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      const obj = raw ? JSON.parse(raw) : {};
+      return (obj && typeof obj === 'object') ? obj : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function getActiveKopAssets() {
+    let data = {};
+    PREV_KEYS.forEach(k => {
+      const old = readJson(k);
+      if (Object.keys(old).length > 0) data = Object.assign(data, old);
+    });
+    data = Object.assign(data, readJson(V10_KEY));
+
+    if (typeof db === 'object' && db && db.kop && typeof db.kop === 'object') {
+      const k = db.kop;
+      if (!data.logo && k.logo) data.logo = k.logo;
+      if (!data.ttdKiyai && k.ttdKiyai) data.ttdKiyai = k.ttdKiyai;
+      if (!data.stempelKiyai) data.stempelKiyai = k.stempelPesantren || k.stempelKiyai || k.stempel || '';
+      if (!data.ttdBendahara && k.ttdBendahara) data.ttdBendahara = k.ttdBendahara;
+      if (!data.stempelBendahara) data.stempelBendahara = k.stempelKeuangan || k.stempelBendahara || '';
+
+      if (!data.yayasan && k.yayasan) data.yayasan = k.yayasan;
+      if (!data.pondok && k.pondok) data.pondok = k.pondok;
+      if (!data.alamat && k.alamat) data.alamat = k.alamat;
+      if (!data.kontak && k.kontak) data.kontak = k.kontak;
+      if (!data.namaKiyai && k.namaKiyai) data.namaKiyai = k.namaKiyai;
+      if (!data.namaBendahara && k.namaBendahara) data.namaBendahara = k.namaBendahara;
+    }
+
+    if (Object.keys(data).length > 0) {
+      try {
+        localStorage.setItem(V10_KEY, JSON.stringify(data));
+        PREV_KEYS.forEach(k => localStorage.removeItem(k));
+      } catch (e) {}
+    }
+    return data;
+  }
+
+  // Jaga agar data gambar tetap sinkron dua arah antara lokal (51%) dan Google Sheets (db.kop)
+  function syncKopTwoWay(pushCloud) {
+    const data = getActiveKopAssets();
+    if (typeof db === 'object' && db) {
+      if (!db.kop || typeof db.kop !== 'object') db.kop = {};
+      const map = {
+        logo: 'logo',
+        ttdKiyai: 'ttdKiyai',
+        stempelKiyai: ('stempelPesantren' in db.kop) ? 'stempelPesantren' : 'stempelKiyai',
+        ttdBendahara: 'ttdBendahara',
+        stempelBendahara: ('stempelKeuangan' in db.kop) ? 'stempelKeuangan' : 'stempelBendahara'
+      };
+      let changed = false;
+      Object.keys(map).forEach(slot => {
+        const dbKey = map[slot];
+        const dbVal = (typeof db.kop[dbKey] === 'string' && db.kop[dbKey].trim().startsWith('data:image')) ? db.kop[dbKey].trim() : '';
+        const locVal = (typeof data[slot] === 'string' && data[slot].trim().startsWith('data:image')) ? data[slot].trim() : '';
+        if (locVal && !dbVal) {
+          db.kop[dbKey] = locVal;
+          changed = true;
+        } else if (dbVal && !locVal) {
+          data[slot] = dbVal;
+          changed = true;
+        }
+      });
+
+      if (changed) {
+        try { localStorage.setItem(V10_KEY, JSON.stringify(data)); } catch (e) {}
+        if (typeof saveState === 'function') saveState();
+      }
+      if (pushCloud && typeof syncPush === 'function') {
+        try { syncPush(); } catch (e) {}
+      }
+    }
+    return data;
+  }
+
+  function findKopCard() {
+    const nodes = document.querySelectorAll('h1, h2, h3, h4, .card-header, div');
+    for (let i = 0; i < nodes.length; i++) {
+      if (/^Kop Surat Resmi Pesantren/i.test((nodes[i].textContent || '').trim())) {
+        return nodes[i].closest('.card') || nodes[i].parentElement;
+      }
+    }
+    return null;
+  }
+
+  function norm(s) {
+    return String(s || '').replace(/['’`]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  }
+
+  // Beri spasi awal pada src data:image agar skrip lama (v5-v8) tidak mendeteksi dan menghapusnya,
+  // sementara browser tetap merender gambar 100% normal sesuai standar HTML5.
+  function safeImgSrc(dataUrl) {
+    const clean = String(dataUrl || '').trim();
+    return clean ? (' ' + clean) : '';
+  }
+
+  // Hapus blok Kop Surat duplikat di bagian atas dokumen cetak
+  function removeDuplicateKopBlocks(doc, settingsForm) {
+    const candidates = [];
+    doc.querySelectorAll('div, header, section').forEach(el => {
+      if (settingsForm && settingsForm.contains(el)) return;
+      if (el.closest('table, nav, .sidebar, .topbar')) return;
+      if (el.querySelector('table')) return;
+      const txt = norm(el.textContent);
+      if (txt.length > 15 && txt.length < 340 &&
+          (txt.includes('PONDOK PESANTREN HIDAYATUL') || txt.includes('YAYASAN PONDOK PESANTREN'))) {
+        candidates.push(el);
+      }
+    });
+
+    // Ambil hanya container terluar dari masing-masing blok kop
+    const topBlocks = candidates.filter(el => !candidates.some(other => other !== el && other.contains(el)));
+    if (topBlocks.length > 1) {
+      for (let i = 1; i < topBlocks.length; i++) {
+        topBlocks[i].remove();
+      }
+    }
+
+    // Jika di dalam satu blok kop ada baris judul kembar berurutan, hapus yang ganda
+    if (topBlocks[0]) {
+      const seenLines = new Set();
+      Array.from(topBlocks[0].querySelectorAll('div, p, h1, h2, h3, h4, span')).forEach(lineEl => {
+        if (lineEl.children.length > 0) return;
+        const t = norm(lineEl.textContent);
+        if (t.length > 12 && (t.includes('YAYASAN') || t.includes('PONDOK PESANTREN'))) {
+          if (seenLines.has(t)) {
+            lineEl.remove();
+          } else {
+            seenLines.add(t);
+          }
+        }
+      });
+    }
+
+    return topBlocks[0] || null;
+  }
+
+  // Render final tunggal untuk PDF / Cetak
+  function renderProtectedPdfAssets(doc) {
+    if (!doc || !doc.body) return;
+    const settingsForm = findKopCard();
+    if (settingsForm && settingsForm.ownerDocument === doc && settingsForm.contains(doc.body)) return;
+
+    const data = syncKopTwoWay(false);
+
+    // 1. Bersihkan blok kop ganda di bagian atas kertas
+    const kopContainer = removeDuplicateKopBlocks(doc, settingsForm);
+
+    // 2. Sisipkan TEPAT 1 LOGO di sebelah kiri Kop Surat (kebal dari penghapusan skrip lama)
+    if (data.logo && kopContainer && !doc.querySelector('[data-pphm-v10="logo"]')) {
+      const logoHolder = doc.createElement('div');
+      logoHolder.setAttribute('data-pphm-v10', 'logo');
+      logoHolder.style.cssText = 'flex:0 0 auto; display:flex; align-items:center; justify-content:center; padding-right:10px;';
+
+      const logoImg = doc.createElement('img');
+      logoImg.setAttribute('src', safeImgSrc(data.logo));
+      logoImg.alt = 'Logo Pesantren';
+      logoImg.style.cssText = 'width:62px; height:62px; object-fit:contain; display:block;';
+      logoHolder.appendChild(logoImg);
+
+      const textHolder = doc.createElement('div');
+      textHolder.style.cssText = 'flex:1 1 auto; text-align:center;';
+      while (kopContainer.firstChild) {
+        textHolder.appendChild(kopContainer.firstChild);
+      }
+
+      kopContainer.style.display = 'flex';
+      kopContainer.style.alignItems = 'center';
+      kopContainer.style.justifyContent = 'center';
+      kopContainer.appendChild(logoHolder);
+      kopContainer.appendChild(textHolder);
+    }
+
+    // 3. Sisipkan TEPAT 1 TTD + STEMPEL untuk Kiyai dan Bendahara
+    function injectProtectedSign(personName, stempelUrl, ttdUrl, role) {
+      if (!personName || (!stempelUrl && !ttdUrl)) return;
+      if (doc.querySelector('[data-pphm-v10="' + role + '"]')) return;
+
+      const targetNorm = norm(personName);
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null);
+      let node, found = null;
+      while ((node = walker.nextNode())) {
+        const p = node.parentElement;
+        if (!p || (settingsForm && settingsForm.contains(p))) continue;
+        if (p.closest('script, style, input, textarea, nav, .sidebar, .topbar')) continue;
+        if (norm(node.nodeValue).includes(targetNorm)) {
+          found = node;
+          break;
+        }
+      }
+      if (!found || !found.parentElement) return;
+
+      let nameEl = found;
+      let cell = found.parentElement;
+      if (cell && /^(STRONG|B|U|SPAN|P|DIV)$/i.test(cell.tagName) &&
+          cell.parentElement && norm(cell.textContent) === norm(found.nodeValue)) {
+        nameEl = cell;
+        cell = cell.parentElement;
+      }
+      if (!cell) return;
+
+      let prev = nameEl.previousSibling;
+      while (prev && ((prev.nodeType === 3 && !prev.nodeValue.trim()) || prev.nodeName === 'BR')) {
+        const del = prev;
+        prev = prev.previousSibling;
+        del.parentNode.removeChild(del);
+      }
+
+      const wrap = doc.createElement('div');
+      wrap.setAttribute('data-pphm-v10', role);
+      wrap.style.cssText = 'position:relative; height:64px; margin:2px auto; display:flex; align-items:center; justify-content:center;';
+
+      if (stempelUrl) {
+        const st = doc.createElement('img');
+        st.setAttribute('src', safeImgSrc(stempelUrl));
+        st.style.cssText = 'height:60px; width:auto; opacity:0.86; position:relative; margin-right:-24px; pointer-events:none; display:inline-block;';
+        wrap.appendChild(st);
+      }
+      if (ttdUrl) {
+        const ttd = doc.createElement('img');
+        ttd.setAttribute('src', safeImgSrc(ttdUrl));
+        ttd.style.cssText = 'height:54px; width:auto; position:relative; z-index:2; display:inline-block;';
+        wrap.appendChild(ttd);
+      }
+
+      cell.insertBefore(wrap, nameEl);
+    }
+
+    injectProtectedSign(data.namaKiyai || 'Kiyai Zainal Arifin Efendi', data.stempelKiyai, data.ttdKiyai, 'kiyai');
+    injectProtectedSign(data.namaBendahara || 'Riska Amelia', data.stempelBendahara || data.stempelKiyai, data.ttdBendahara, 'bendahara');
+  }
+
+  // Kawal window.open (popup PDF) dan matikan pengamat DOM skrip-skrip lama
+  const _prevOpen = window.open;
+  window.open = function () {
+    const win = _prevOpen.apply(this, arguments);
+    if (win) {
+      try {
+        const d = win.document;
+        const noopObs = { observe: function () {}, disconnect: function () {} };
+        const blockOldObservers = () => {
+          if (d.body) {
+            d.body._pphmV5Obs = noopObs;
+            d.body._pphmV6Obs = noopObs;
+            d.body._pphmV7Obs = noopObs;
+            d.body._pphmV8Obs = noopObs;
+            d.body._pphmV9Obs = noopObs;
+          }
+        };
+
+        const applyV10 = () => {
+          blockOldObservers();
+          try { renderProtectedPdfAssets(d); } catch (e) {}
+        };
+
+        const prevClose = d.close.bind(d);
+        d.close = function () {
+          const res = prevClose();
+          applyV10();
+          if (d.body && !d.body._pphmV10Obs) {
+            d.body._pphmV10Obs = new MutationObserver(applyV10);
+            d.body._pphmV10Obs.observe(d.body, { childList: true, subtree: true });
+          }
+          return res;
+        };
+
+        const prevWinPrint = win.print.bind(win);
+        win.print = function () {
+          applyV10();
+          return prevWinPrint();
+        };
+
+        // Jalankan baik sebelum maupun sesudah timer 400ms milik skrip lama selesai
+        [100, 460, 750, 1200].forEach(ms => setTimeout(applyV10, ms));
+      } catch (e) {}
+    }
+    return win;
+  };
+
+  const _prevPrint = window.print;
+  window.print = function () {
+    renderProtectedPdfAssets(document);
+    return _prevPrint.apply(this, arguments);
+  };
+
+  // Sinkronkan data saat tombol Simpan diklik & saat halaman dibuka di HP lain
+  document.addEventListener('click', function (e) {
+    const btn = e.target.closest('button');
+    if (btn) {
+      const card = findKopCard();
+      if (card && card.contains(btn) && /simpan/i.test(btn.textContent || '')) {
+        setTimeout(() => syncKopTwoWay(true), 120);
+      }
+    }
+  }, true);
+
+  let syncTicks = 0;
+  const pullTimer = setInterval(() => {
+    syncTicks++;
+    syncKopTwoWay(false);
+    if (syncTicks >= 15) clearInterval(pullTimer);
+  }, 1000);
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => syncKopTwoWay(false));
+  } else {
+    syncKopTwoWay(false);
+  }
+})();
+</script>
 </body>
 </html>
