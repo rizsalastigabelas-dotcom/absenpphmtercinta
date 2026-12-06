@@ -5503,5 +5503,384 @@ renderPortal();
   }
 })();
 </script>
+<script>
+(function () {
+  const safeEsc = typeof esc === 'function'
+    ? esc
+    : (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&', '<': '<', '>': '>', '"': '"', "'": ''' }[c])));
+
+  function getDefaultProfilData() {
+    const namaPondok = (typeof db !== 'undefined' && db?.config?.pondokName)
+      ? db.config.pondokName
+      : 'Pondok Pesantren Hidayatul Muta\'allimin (PPHM)';
+    const mottoPondok = (typeof db !== 'undefined' && db?.config?.motto)
+      ? db.config.motto
+      : 'Mencetak Generasi Tafaqquh Fiddin, Berakhlakul Karimah, dan Mandiri';
+    const alamatPondok = (typeof db !== 'undefined' && db?.config?.alamat)
+      ? db.config.alamat
+      : 'Jalan Klakah 01, Dsn. Jatian, Ds. Pondokdalem, Kec. Semboro, Kab. Jember';
+    const pengasuhPondok = (typeof db !== 'undefined' && db?.config?.kiyaiName)
+      ? db.config.kiyaiName
+      : 'Pengasuh Pondok Pesantren Hidayatul Muta\'allimin';
+
+    return {
+      namaLengkap: namaPondok,
+      singkatan: 'PPHM Pondokdalem',
+      tahunBerdiri: '1985',
+      nspp: '510035090000',
+      pendiri: 'Almaghfurlah KH. Pendiri Pondok Pesantren Hidayatul Muta\'allimin',
+      ketPendiri: 'Perintis dakwah dan pendidikan Islam berbasis pesantren salaf serta pendidikan formal di wilayah Semboro, Jember.',
+      pengasuh: pengasuhPondok,
+      ketPengasuh: 'Pimpinan & Pengasuh Pondok Pesantren Hidayatul Muta\'allimin saat ini.',
+      motto: mottoPondok,
+      alamat: alamatPondok,
+      sejarah: 'Pondok Pesantren Hidayatul Muta\'allimin (PPHM) berdiri sebagai pusat pembinaan ilmu agama (tafaqquh fiddin), akhlakul karimah, serta kemandirian santri. Berawal dari majelis pengajian kitab kuning dan Al-Qur\'an, pesantren ini terus berkembang memadukan tradisi kepesantrenan salaf dengan jenjang pendidikan formal (Diniyah, TPQ, SMP, dan SMK) guna menjawab tantangan zaman tanpa meninggalkan nilai-nilai keislaman Ahlussunnah wal Jama\'ah.',
+      visi: 'Terwujudnya generasi muslim yang mendalam pemahaman agamanya (tafaqquh fiddin), berakhlakul karimah, berwawasan luas, dan mandiri di tengah masyarakat.',
+      misi: '1. Menyelenggarakan pengajian kitab kuning (salaf) dan tahfidz/pembinaan Al-Qur\'an secara istiqomah.\n2. Mengintegrasikan pendidikan pesantren dengan pendidikan formal berkualitas (SMP & SMK).\n3. Membiasakan adab, kedisiplinan, dan kemandirian santri dalam kehidupan sehari-hari.\n4. Membekali santri dengan keterampilan hidup dan teknologi yang bermanfaat bagi umat.',
+      jenjang: 'Ngaji Kitab Kuning (Salaf) • Madrasah Diniyah Takmiliyah • Taman Pendidikan Al-Qur\'an (TPQ) • Sekolah Menengah Pertama (SMP) • Sekolah Menengah Kejuruan (SMK)',
+      fasilitas: 'Masjid / Musholla Jami\' • Asrama Santri Putra & Putri • Gedung Ruang Kelas • Laboratorium Komputer SMK • Perpustakaan Kitab & Literatur • Dapur Umum & Koperasi Santri'
+    };
+  }
+
+  function ensureProfilConfig() {
+    if (typeof db !== 'undefined' && db) {
+      if (!db.config || typeof db.config !== 'object') db.config = {};
+      const def = getDefaultProfilData();
+      if (!db.config.profilLengkap || typeof db.config.profilLengkap !== 'object') {
+        db.config.profilLengkap = Object.assign({}, def);
+      } else {
+        Object.keys(def).forEach(k => {
+          if (db.config.profilLengkap[k] === undefined || db.config.profilLengkap[k] === null || db.config.profilLengkap[k] === '') {
+            db.config.profilLengkap[k] = def[k];
+          }
+        });
+      }
+      if (db.config.pondokName) db.config.profilLengkap.namaLengkap = db.config.pondokName;
+      if (db.config.motto) db.config.profilLengkap.motto = db.config.motto;
+      if (db.config.alamat) db.config.profilLengkap.alamat = db.config.alamat;
+      if (db.config.kiyaiName) db.config.profilLengkap.pengasuh = db.config.kiyaiName;
+      return db.config.profilLengkap;
+    }
+    return getDefaultProfilData();
+  }
+
+  function renderFullProfileShowcase() {
+    const p = ensureProfilConfig();
+    const jmlSantri = (typeof db !== 'undefined' && Array.isArray(db.santri) && db.santri.length) ? db.santri.length + '+' : 'Aktif';
+    const jmlAsatidz = (typeof db !== 'undefined' && Array.isArray(db.guru) && db.guru.length) ? db.guru.length + ' Pengajar' : 'Kompeten';
+
+    // Cari kartu "Struktur Pengurus & Dewan Asatidz Per Unit" di tab Profil
+    let anchorCard = null;
+    const headings = document.querySelectorAll('h1, h2, h3, h4, .card-header');
+    for (let i = 0; i < headings.length; i++) {
+      const txt = (headings[i].textContent || '').trim();
+      if (/Struktur Pengurus|Dewan Asatidz Per Unit/i.test(txt)) {
+        anchorCard = headings[i].closest('.card') || headings[i].parentElement;
+        break;
+      }
+    }
+    if (!anchorCard || !anchorCard.parentElement) return;
+
+    let container = document.getElementById('pphmFullProfileShowcase');
+    if (!container) {
+      container = document.createElement('div');
+      container.id = 'pphmFullProfileShowcase';
+      container.style.marginBottom = '18px';
+      anchorCard.parentElement.insertBefore(container, anchorCard);
+    }
+
+    const misiLines = String(p.misi || '')
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+
+    const jenjangList = String(p.jenjang || '')
+      .split(/•|\r?\n/)
+      .map(item => item.trim())
+      .filter(Boolean);
+
+    const fasilitasList = String(p.fasilitas || '')
+      .split(/•|\r?\n/)
+      .map(item => item.trim())
+      .filter(Boolean);
+
+    container.innerHTML = `
+      <!-- 1. HERO IDENTITAS RESMI PESANTREN -->
+      <div class="card" style="margin-bottom:16px; overflow:hidden; border:1px solid var(--slate-200, #e2e8f0);">
+        <div style="background:linear-gradient(135deg, #065f46 0%, #047857 55%, #0f766e 100%); color:#ffffff; padding:22px 20px;">
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px;">
+            <span style="background:rgba(255,255,255,0.18); color:#fff; font-size:0.75rem; font-weight:700; letter-spacing:0.6px; padding:4px 10px; border-radius:999px; text-transform:uppercase;">
+              Profil Resmi Lembaga
+            </span>
+            ${p.singkatan ? `<span style="background:#fef3c7; color:#92400e; font-size:0.75rem; font-weight:700; padding:4px 10px; border-radius:999px;">${safeEsc(p.singkatan)}</span>` : ''}
+          </div>
+          <h2 style="margin:0 0 6px 0; font-size:1.38rem; line-height:1.3; color:#ffffff;">
+            ${safeEsc(p.namaLengkap)}
+          </h2>
+          <p style="margin:0 0 10px 0; font-style:italic; color:#d1fae5; font-size:0.93rem;">
+            "${safeEsc(p.motto)}"
+          </p>
+          <div style="font-size:0.85rem; color:#ecfdf5; opacity:0.95;">
+            📍 ${safeEsc(p.alamat)}
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px; margin-top:16px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.2);">
+            <div style="background:rgba(255,255,255,0.12); padding:10px 12px; border-radius:10px;">
+              <div style="font-size:0.74rem; color:#a7f3d0; text-transform:uppercase;">Tahun Berdiri</div>
+              <div style="font-size:1.05rem; font-weight:700;">${safeEsc(p.tahunBerdiri)}</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.12); padding:10px 12px; border-radius:10px;">
+              <div style="font-size:0.74rem; color:#a7f3d0; text-transform:uppercase;">NSPP / Statistik</div>
+              <div style="font-size:0.98rem; font-weight:700;">${safeEsc(p.nspp)}</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.12); padding:10px 12px; border-radius:10px;">
+              <div style="font-size:0.74rem; color:#a7f3d0; text-transform:uppercase;">Data Santri</div>
+              <div style="font-size:1.05rem; font-weight:700;">${safeEsc(jmlSantri)}</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.12); padding:10px 12px; border-radius:10px;">
+              <div style="font-size:0.74rem; color:#a7f3d0; text-transform:uppercase;">Dewan Asatidz</div>
+              <div style="font-size:1.05rem; font-weight:700;">${safeEsc(jmlAsatidz)}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. PENDIRI & PENGASUH PESANTREN -->
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:14px; margin-bottom:16px;">
+        <div class="card" style="margin:0; border-left:4px solid #b45309;">
+          <div class="card-body">
+            <div style="font-size:0.76rem; font-weight:700; color:#b45309; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:4px;">
+              Muassis / Pendiri Pesantren
+            </div>
+            <div style="font-size:1.06rem; font-weight:700; color:var(--slate-800, #1e293b); margin-bottom:6px;">
+              ${safeEsc(p.pendiri)}
+            </div>
+            <p style="margin:0; font-size:0.86rem; color:var(--slate-600, #475569); line-height:1.5;">
+              ${safeEsc(p.ketPendiri)}
+            </p>
+          </div>
+        </div>
+
+        <div class="card" style="margin:0; border-left:4px solid #047857;">
+          <div class="card-body">
+            <div style="font-size:0.76rem; font-weight:700; color:#047857; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:4px;">
+              Pengasuh Pondok Pesantren
+            </div>
+            <div style="font-size:1.06rem; font-weight:700; color:var(--slate-800, #1e293b); margin-bottom:6px;">
+              ${safeEsc(p.pengasuh)}
+            </div>
+            <p style="margin:0; font-size:0.86rem; color:var(--slate-600, #475569); line-height:1.5;">
+              ${safeEsc(p.ketPengasuh)}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. SEJARAH SINGKAT PESANTREN -->
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header">
+          <h3 style="margin:0;">📜 Sejarah & Latar Belakang Pesantren</h3>
+        </div>
+        <div class="card-body">
+          <p style="margin:0; font-size:0.92rem; color:var(--slate-700, #334155); line-height:1.7; text-align:justify;">
+            ${safeEsc(p.sejarah)}
+          </p>
+        </div>
+      </div>
+
+      <!-- 4. VISI & MISI LEMBAGA -->
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:14px; margin-bottom:16px;">
+        <div class="card" style="margin:0;">
+          <div class="card-header">
+            <h3 style="margin:0;">🎯 Visi Pesantren</h3>
+          </div>
+          <div class="card-body">
+            <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:10px; padding:14px; color:#065f46; font-weight:600; font-size:0.93rem; line-height:1.6;">
+              "${safeEsc(p.visi)}"
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin:0;">
+          <div class="card-header">
+            <h3 style="margin:0;">🧭 Misi Pesantren</h3>
+          </div>
+          <div class="card-body">
+            <div style="display:flex; flex-direction:column; gap:8px; font-size:0.89rem; color:var(--slate-700, #334155); line-height:1.55;">
+              ${misiLines.map(m => `<div>${safeEsc(m)}</div>`).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. JENJANG PENDIDIKAN & FASILITAS -->
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:14px;">
+        <div class="card" style="margin:0;">
+          <div class="card-header">
+            <h3 style="margin:0;">🎓 Unit & Jenjang Pendidikan</h3>
+          </div>
+          <div class="card-body">
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+              ${jenjangList.map(j => `<span class="badge badge-green" style="padding:6px 10px; font-size:0.82rem;">✓ ${safeEsc(j)}</span>`).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin:0;">
+          <div class="card-header">
+            <h3 style="margin:0;">🏛️ Sarana & Fasilitas Pondok</h3>
+          </div>
+          <div class="card-body">
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+              ${fasilitasList.map(f => `<span class="badge badge-blue" style="padding:6px 10px; font-size:0.82rem;">• ${safeEsc(f)}</span>`).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // --- FORM KELOLA PROFIL LENGKAP DI MENU ADMIN (PENGATURAN PORTAL) ---
+  function renderAdminProfilEditor() {
+    const anchor = document.getElementById('cfgPondokName') || document.getElementById('cfgRamadhanToggle');
+    if (!anchor) return;
+    const hostCard = anchor.closest('.card') || anchor.parentElement;
+    if (!hostCard || !hostCard.parentElement) return;
+
+    const p = ensureProfilConfig();
+    let panel = document.getElementById('pphmAdminProfilEditorCard');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'pphmAdminProfilEditorCard';
+      panel.className = 'card';
+      panel.style.marginTop = '16px';
+      hostCard.parentElement.insertBefore(panel, hostCard.nextSibling);
+    }
+
+    panel.innerHTML = `
+      <div class="card-header">
+        <h3 style="margin:0;">Kelola Profil Lengkap Pesantren (Pendiri, Pengasuh, Sejarah, Visi & Misi)</h3>
+      </div>
+      <div class="card-body">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap:12px;">
+          <div class="form-group">
+            <label>Singkatan / Nama Populer</label>
+            <input type="text" id="profSingkatan" value="${safeEsc(p.singkatan)}">
+          </div>
+          <div class="form-group">
+            <label>Tahun Berdiri</label>
+            <input type="text" id="profTahun" value="${safeEsc(p.tahunBerdiri)}">
+          </div>
+          <div class="form-group">
+            <label>NSPP / Nomor Statistik Pondok</label>
+            <input type="text" id="profNspp" value="${safeEsc(p.nspp)}">
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:12px;">
+          <div class="form-group">
+            <label>Nama Pendiri (Muassis)</label>
+            <input type="text" id="profPendiri" value="${safeEsc(p.pendiri)}">
+          </div>
+          <div class="form-group">
+            <label>Keterangan Singkat Pendiri</label>
+            <input type="text" id="profKetPendiri" value="${safeEsc(p.ketPendiri)}">
+          </div>
+          <div class="form-group">
+            <label>Nama Pengasuh Sekarang</label>
+            <input type="text" id="profPengasuh" value="${safeEsc(p.pengasuh)}">
+          </div>
+          <div class="form-group">
+            <label>Keterangan Singkat Pengasuh</label>
+            <input type="text" id="profKetPengasuh" value="${safeEsc(p.ketPengasuh)}">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Sejarah & Latar Belakang Pesantren</label>
+          <textarea id="profSejarah" rows="4">${safeEsc(p.sejarah)}</textarea>
+        </div>
+
+        <div class="form-group">
+          <label>Visi Pesantren</label>
+          <textarea id="profVisi" rows="2">${safeEsc(p.visi)}</textarea>
+        </div>
+
+        <div class="form-group">
+          <label>Misi Pesantren (pisahkan tiap poin dengan baris baru / Enter)</label>
+          <textarea id="profMisi" rows="4">${safeEsc(p.misi)}</textarea>
+        </div>
+
+        <div class="form-group">
+          <label>Unit & Jenjang Pendidikan (pisahkan dengan tanda • atau Enter)</label>
+          <textarea id="profJenjang" rows="2">${safeEsc(p.jenjang)}</textarea>
+        </div>
+
+        <div class="form-group">
+          <label>Sarana & Fasilitas Pondok (pisahkan dengan tanda • atau Enter)</label>
+          <textarea id="profFasilitas" rows="2">${safeEsc(p.fasilitas)}</textarea>
+        </div>
+
+        <button type="button" class="btn btn-primary" onclick="window._pphmSaveProfilLengkap()">
+          Simpan Profil Lengkap Pesantren
+        </button>
+      </div>
+    `;
+  }
+
+  window._pphmSaveProfilLengkap = function () {
+    const p = ensureProfilConfig();
+    p.singkatan = (document.getElementById('profSingkatan')?.value || '').trim();
+    p.tahunBerdiri = (document.getElementById('profTahun')?.value || '').trim();
+    p.nspp = (document.getElementById('profNspp')?.value || '').trim();
+    p.pendiri = (document.getElementById('profPendiri')?.value || '').trim();
+    p.ketPendiri = (document.getElementById('profKetPendiri')?.value || '').trim();
+    p.pengasuh = (document.getElementById('profPengasuh')?.value || '').trim();
+    p.ketPengasuh = (document.getElementById('profKetPengasuh')?.value || '').trim();
+    p.sejarah = (document.getElementById('profSejarah')?.value || '').trim();
+    p.visi = (document.getElementById('profVisi')?.value || '').trim();
+    p.misi = (document.getElementById('profMisi')?.value || '').trim();
+    p.jenjang = (document.getElementById('profJenjang')?.value || '').trim();
+    p.fasilitas = (document.getElementById('profFasilitas')?.value || '').trim();
+
+    if (typeof db !== 'undefined' && db?.config) {
+      if (p.pengasuh) db.config.kiyaiName = p.pengasuh;
+      db.config.profilLengkap = p;
+    }
+
+    if (typeof saveState === 'function') saveState();
+    renderFullProfileShowcase();
+    if (typeof toast === 'function') toast('Profil lengkap pesantren berhasil disimpan & disinkronkan!');
+  };
+
+  // Segarkan tampilan saat berpindah tab portal atau halaman admin
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('[onclick*="switchPortal" i], [onclick*="Portal" i], button')) {
+      setTimeout(() => {
+        renderFullProfileShowcase();
+        renderAdminProfilEditor();
+      }, 40);
+    }
+  });
+
+  const _origRenderPortalCfg = window.renderPortalCfgPage;
+  window.renderPortalCfgPage = function () {
+    if (typeof _origRenderPortalCfg === 'function') _origRenderPortalCfg.apply(this, arguments);
+    renderAdminProfilEditor();
+  };
+
+  function initProfilModule() {
+    ensureProfilConfig();
+    renderFullProfileShowcase();
+    renderAdminProfilEditor();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initProfilModule);
+  } else {
+    initProfilModule();
+  }
+})();
+</script>
 </body>
 </html>
